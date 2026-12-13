@@ -91,7 +91,7 @@ Concise academic reference for all 33 Toolbox image processing operations implem
 
 ## 5. Smoothing Filters
 
-All four filters use `cv2.filter2D` with high-precision `float64` kernels matching the exact C++ kernels and divisors (`np.sum(KERNEL) == 1.0`, symmetric horizontally, vertically, and under 90° rotation, with `validate_image` rejecting non-numeric/unsupported dtypes and non-finite floats):
+All five linear filters use `cv2.filter2D` with high-precision `float64` kernels matching the exact C++ / Lab 12 kernels and divisors (`np.sum(KERNEL) == 1.0`, symmetric horizontally, vertically, and under 90° rotation, with `validate_image` rejecting non-numeric/unsupported dtypes and non-finite floats):
 
 - **Traditional Filter** (`operations/smoothing/traditional_filter.py`): 3×3 all-ones, **Divisor = 9**.
 - **Gaussian Filter** (`operations/smoothing/gaussian_filter.py`, Lab 12): 3×3 weighted kernel `[[1,2,1],[2,4,2],[1,2,1]]`, **Divisor = 16**.
@@ -122,15 +122,15 @@ All edge detectors convert to grayscale and convolve in signed `cv2.CV_32F` so n
 ### Ideal Circular Low-Pass Filter (DFT) (`operations/frequency_domain/ideal_low_pass.py`)
 1. **Color Preservation via YCrCb Luminance (`preserve_color=True`, default):** For BGR/BGRA images, PixelLab converts `BGR -> YCrCb`, runs the padded 2D DFT / mask / IDFT strictly on the `Y` luminance channel, and reconstructs `(Y_filtered, Cr, Cb) -> BGR` (preserving any alpha channel unchanged). Thus spatial color output preserves hue and saturation without channel distortion while FFT magnitude spectra and masks remain 2D grayscale frequency plots. Unchecking **Preserve Color via YCrCb Luminance** (`preserve_color=False`) executes the exact grayscale `ideal_low_pass_dft.cpp` pipeline.
 2. **Discrete Fourier Transform (DFT):** Transforms spatial luminance intensities $f(x, y)$ into the 2D frequency domain $F(u, v)$ via `cv2.dft` after computing optimal even dimensions (`cv2.getOptimalDFTSize`, incremented if odd) and copying normalized `[0, 1]` float32 intensities into a zero-padded matrix.
-2. **Complex Frequency Representation:** Stored as a 2-channel float32 matrix `(Real, Imaginary)` containing both cosine and sine basis coefficients.
-3. **Magnitude Spectrum (`DFTSHOW`):** Combines complex planes via `Magnitude = sqrt(Real² + Imaginary²)` (`cv2.magnitude`).
-4. **Logarithmic Spectrum Visualization:** Compresses extreme DC peaks using `log(Magnitude + 1)` (the `+1` avoids `log(0)`) normalized to `[0, 1]` before and after shifting.
-5. **Quadrant Shifting (`swap_quadrants`):** Swaps `Q0 ↔ Q3` and `Q1 ↔ Q2` on even dimensions so the zero-frequency (DC) component sits at `(rows/2, cols/2)` during filtering, and swaps back prior to IDFT.
-6. **Ideal Circular Low-Pass Mask:** Computes Euclidean distance `D(u, v) = sqrt((u - M/2)² + (v - N/2)²)` and applies strict inequality `H(u, v) = 1.0` if `D(u, v) < D0`, else `0.0`, multiplying both real and imaginary planes equally.
-7. **Cutoff Frequency `D0`:** Defaults to `30` (`min(30, max_radius)`), bounded to `[0, max(1, min(M, N) // 2)]`. Smaller `D0` removes more high frequencies (stronger blur, stronger sharp-cutoff Gibbs ringing); larger `D0` preserves sharper detail. Forward DFT is cached so changing `D0` only rebuilds `H` and runs IDFT.
-8. **Inverse DFT:** Calls `cv2.idft(..., cv2.DFT_SCALE | cv2.DFT_REAL_OUTPUT)` to return real spatial values.
-9. **Normalization:** Rescales reconstructed intensities to `[0, 1]` (`NORM_MINMAX`, guarded when flat) and converts to `uint8` `[0, 255]`.
-10. **Output Cropping:** Crops the padded `(M, N)` reconstructed spatial image back to original source `(rows, cols)` so saved/displayed output aligns cleanly with the input image.
+3. **Complex Frequency Representation:** Stored as a 2-channel float32 matrix `(Real, Imaginary)` containing both cosine and sine basis coefficients.
+4. **Magnitude Spectrum (`DFTSHOW`):** Combines complex planes via `Magnitude = sqrt(Real² + Imaginary²)` (`cv2.magnitude`).
+5. **Logarithmic Spectrum Visualization:** Compresses extreme DC peaks using `log(Magnitude + 1)` (the `+1` avoids `log(0)`) normalized to `[0, 1]` before and after shifting.
+6. **Quadrant Shifting (`swap_quadrants`):** Swaps `Q0 ↔ Q3` and `Q1 ↔ Q2` on even dimensions so the zero-frequency (DC) component sits at `(rows/2, cols/2)` during filtering, and swaps back prior to IDFT.
+7. **Ideal Circular Low-Pass Mask:** Computes Euclidean distance `D(u, v) = sqrt((u - M/2)² + (v - N/2)²)` and applies strict inequality `H(u, v) = 1.0` if `D(u, v) < D0`, else `0.0`, multiplying both real and imaginary planes equally.
+8. **Cutoff Frequency `D0`:** Defaults to `30` (`min(30, max_radius)`), bounded to `[0, max(1, min(M, N) // 2)]`. Smaller `D0` removes more high frequencies (stronger blur, stronger sharp-cutoff Gibbs ringing); larger `D0` preserves sharper detail. Forward DFT is cached so changing `D0` only rebuilds `H` and runs IDFT.
+9. **Inverse DFT:** Calls `cv2.idft(..., cv2.DFT_SCALE | cv2.DFT_REAL_OUTPUT)` to return real spatial values.
+10. **Normalization:** Rescales reconstructed intensities to `[0, 1]` (`NORM_MINMAX`, guarded when flat) and converts to `uint8` `[0, 255]`.
+11. **Output Cropping:** Crops the padded `(M, N)` reconstructed spatial image back to original source `(rows, cols)` so saved/displayed output aligns cleanly with the input image.
 
 ---
 
@@ -163,7 +163,7 @@ All 33 tools integrate with `core/capabilities.py` (`PX:CORE:CAPABILITIES`) and 
 | Translation | Native | Native | RGB or Grayscale | No conversion; warps all color or grayscale channels identically via `cv2.warpAffine`. |
 | Rotation | Native | Native | RGB or Grayscale | No conversion; rotates RGB or Grayscale around center with identical channel structure. |
 | Flipping | Native | Native | RGB or Grayscale | No conversion; mirrors RGB or Grayscale pixels directly via `cv2.flip`. |
-| Scaling (2x Nearest) | Native | Native | RGB or Grayscale | No conversion; resizes RGB or Grayscale with `INTER_NEAREST` in Academic or Custom mode. |
+| Scaling (2x Nearest) | Native | Native | RGB or Grayscale | No conversion; resizes RGB or Grayscale with `INTER_NEAREST` in Academic, Custom, or ROI Zoom mode. |
 | Skewing (3-Point Affine) | Native | Native | RGB or Grayscale | No conversion; solves 3-point affine system and warps RGB or Grayscale directly. |
 | Histogram Calculation | Auto-converted to Grayscale | Native | Grayscale (luminance) | Explicitly converts RGB to 2D Grayscale luminance before counting `0..255` intensity bins. |
 | Histogram Equalization | Native (`YCrCb` luminance) | Native | RGB or Grayscale | When `Preserve Color` is enabled, equalizes `Y` luminance in `YCrCb` and preserves `Cr`/`Cb`; uncheck for grayscale mode. |
@@ -203,7 +203,7 @@ All 33 tools integrate with `core/capabilities.py` (`PX:CORE:CAPABILITIES`) and 
 
 ## 12. Editor Studio Workspace, Contextual UX & Selection Compatibility
 
-**Editor Studio** (`ui/pages/editor_page.py` + `editor/`) is an independent non-destructive workspace alongside the 25-tool Toolbox:
+**Editor Studio** (`ui/pages/editor_page.py` + `editor/`) is an independent non-destructive workspace alongside the 33-tool Toolbox (integrating the 25 classic operations across 7 categories):
 
 - **Strict State Isolation & Memory-Bounded History:** `EditorDocument` (`editor/document.py`) stores its own read-only `_original_image`, Undo/Redo stack (`MAX_HISTORY = 30`, `MAX_HISTORY_BYTES = 512 MB`), `jump_to_history(index)`, uncommitted live preview buffer, and image-coordinate `SelectionState` independently of `ImageState`. Transfer between workspaces occurs only on explicit **`Open in Editor`** or **`Send to Toolbox`** actions.
 - **Contextual Tool Layout:** An 8-tool grouped left rail (`Pan`, `Selection`, `Crop`, `Rotate`, `Flip`, `Resize`, `Adjust`, `PixelLab Ops`) drives a contextual 4-tab Right Inspector (`Tool`, `Adjust`, `Ops`, `History`), while empty state hides inactive parameter clutter in favor of a prominent `Open Image` CTA (`EditorCanvas._empty_overlay`). Crop supports `Free`, `1:1`, `4:3`, `16:9`, and `Original` presets.

@@ -91,7 +91,7 @@
 | Image Viewer Scaling Suite | — | `tests/test_image_viewer_scaling.py` | `100%` native fit & HiDPI zoom readout tests |
 | Auto Run & Lazy Cache Suite | `PX:TEST:AUTO_RUN` | `tests/test_auto_run.py` | First-entry Auto Run, debouncing & cache reuse tests |
 | Editor Studio Test Suite | `PX:TEST:EDITOR_STUDIO` | `tests/test_editor_studio.py` | State isolation, 25-op equivalence, selection, undo/redo, export |
-| 25-Tool RGB/Gray Matrix | `PX:TEST:RGB_GRAYSCALE_MATRIX` | `tests/test_rgb_grayscale_matrix.py` | All 25 ops capability & mode tests |
+| 33-Tool RGB/Gray Matrix | `PX:TEST:RGB_GRAYSCALE_MATRIX` | `tests/test_rgb_grayscale_matrix.py` | All 33 ops capability & mode tests |
 | Frequency Domain Test Suite | `PX:TEST:FREQUENCY_DOMAIN` | `tests/test_frequency_domain.py` | DFT & mask unit tests |
 | Gaussian Filter Test Suite | `PX:TEST:GAUSSIAN_FILTER` | `tests/test_gaussian_filter.py` | Lab 12 `3×3 / 16` weights & impulse verification |
 | Order Statistics Test Suite | `PX:TEST:ORDER_STATISTICS` | `tests/test_order_statistics_filters.py` | Shared `sorted_window()` & Min/Median/Max bit-exact parity |
@@ -466,20 +466,20 @@
 11. **Original C++ source:** `main (7).cpp`.
 
 ### 25. Ideal Circular Low-Pass Filter (DFT) (`PX:FREQUENCY_DOMAIN:IDEAL_LOWPASS`)
-1. **What it does:** Converts input to grayscale, pads to optimal even DFT dimensions, computes and caches the forward DFT once, shifts low frequencies to the center, multiplies real and imaginary planes by a circular binary mask (`D < D0`), restores quadrants, computes scaled real IDFT, normalizes `[0, 1]`, and crops back to original size.
-   - **الشرح:** بيحول الصورة لرمادي ويعمل padding لأبعاد زوجية مناسبة للـ DFT، ويحسب التحويل مرة واحدة ويخزنه، بعدين يبدل الأرباع عشان الترددات المنخفضة تبقى في النص ويضرب في قناع دائري نص قطره `D0` وبعدين يرجع الأرباع ويعمل IDFT ويقص الناتج لنفس مقاس الصورة الأصلية.
-2. **Academic purpose:** Demonstrates 2D Discrete Fourier Transform frequency decomposition, logarithmic magnitude visualization (`log(|F| + 1)`), quadrant centering, ideal frequency-domain smoothing, and sharp-cutoff Gibbs ringing.
+1. **What it does:** By default (`preserve_color=True`), isolates `Y` luminance in `YCrCb` to preserve color chrominance (`Cr`, `Cb`, and any alpha channel), pads to optimal even DFT dimensions, computes and caches the forward DFT once, shifts low frequencies to the center, multiplies real and imaginary planes by a circular binary mask (`D < D0`), restores quadrants, computes scaled real IDFT, reconstructs `BGR(A)` (or normalizes `[0, 1]` grayscale when `preserve_color=False`), and crops back to original size.
+   - **الشرح:** بيشتغل افتراضيًا على قناة الإضاءة `Y` في نظام `YCrCb` عشان يحافظ على ألوان الصورة (مع إمكانية التحويل للرمادي الأكاديمي)، ويعمل padding لأبعاد زوجية مناسبة للـ DFT، ويحسب التحويل مرة واحدة ويخزنه، بعدين يبدل الأرباع عشان الترددات المنخفضة تبقى في النص ويضرب في قناع دائري نص قطره `D0` وبعدين يرجع الأرباع ويعمل IDFT ويقص الناتج لنفس مقاس الصورة الأصلية.
+2. **Academic purpose:** Demonstrates 2D Discrete Fourier Transform frequency decomposition, logarithmic magnitude visualization (`log(|F| + 1)`), quadrant centering, ideal frequency-domain smoothing, YCrCb luminance filtering, and sharp-cutoff Gibbs ringing.
    - **الشرح:** يوضح إزاي نحول الصورة لمجال التردد، نعرض الطيف باللوغاريتم، نفصل الترددات العالية (الحواف والضوضاء) عن المنخفضة، ونلاحظ تأثير القطع الحاد `D < D0` في عمل تموجات Ringing عند الحواف.
 3. **Python file:** `operations/frequency_domain/ideal_low_pass.py`
-4. **Main functions:** `prepare_dft(image)`, `apply_ideal_low_pass(context, cutoff_radius)`, `apply(image, cutoff_radius=30)`, plus helpers `compute_optimal_dft_shape`, `swap_quadrants`, `compute_magnitude_spectrum`, `build_ideal_low_pass_mask`.
-5. **Input:** `np.ndarray` (2D grayscale or 3D BGR/BGRA) and non-negative finite `cutoff_radius` (`D0`, default `30`).
-6. **Output:** `IdealLowPassResult` containing `processed_image` (`uint8`, cropped to `(orig_rows, orig_cols)`), `spectrum_before`, `spectrum_centered`, `low_pass_mask`, `filtered_spectrum`, and dimensions/radius telemetry.
+4. **Main functions:** `prepare_dft(image, preserve_color=True)`, `apply_ideal_low_pass(context, cutoff_radius)`, `apply(image, cutoff_radius=30, preserve_color=True)`, plus helpers `compute_optimal_dft_shape`, `swap_quadrants`, `compute_magnitude_spectrum`, `build_ideal_low_pass_mask`.
+5. **Input:** `np.ndarray` (2D grayscale or 3D BGR/BGRA), non-negative finite `cutoff_radius` (`D0`, default `30`), and `preserve_color` (`True` default).
+6. **Output:** `IdealLowPassResult` containing `processed_image` (`uint8`, cropped to `(orig_rows, orig_cols)`), `spectrum_before`, `spectrum_centered`, `low_pass_mask`, `filtered_spectrum`, `color_mode`, and dimensions/radius telemetry.
 7. **Formula:**
    - `Magnitude = sqrt(Real² + Imaginary²)`; `DFTSHOW = normalize(log(Magnitude + 1), 0, 1)`
    - `D(u, v) = sqrt((u - M/2)² + (v - N/2)²)`; `H(u, v) = 1 if D(u, v) < D0 else 0`
    - `idft(..., DFT_SCALE | DFT_REAL_OUTPUT)`
-8. **Important parameters:** `D0 = 30` (default), dynamically bounded to `[0, max(1, min(m, n) // 2)]`.
-9. **Logical steps:** (1) Validate image -> (2) convert BGR to grayscale -> (3) optimal even `(m, n)` via `getOptimalDFTSize` -> (4) normalize `1/255` and zero-pad -> (5) merge `(real, zeros)` -> (6) `cv2.dft` -> (7) log magnitude before shift -> (8) `swap_quadrants` + centered spectrum -> (9) circular mask `D < D0` -> (10) multiply real/imag planes -> (11) inverse `swap_quadrants` -> (12) `cv2.idft(DFT_SCALE | DFT_REAL_OUTPUT)` -> (13) normalize `[0, 1]` to `uint8` -> (14) crop `[:orig_rows, :orig_cols]`.
+8. **Important parameters:** `D0 = 30` (default), dynamically bounded to `[0, max(1, min(m, n) // 2)]`; `preserve_color = True`.
+9. **Logical steps:** (1) Validate image -> (2) split `Y` in `YCrCb` (or convert to grayscale if `preserve_color=False`) -> (3) optimal even `(m, n)` via `getOptimalDFTSize` -> (4) normalize `1/255` and zero-pad -> (5) merge `(real, zeros)` -> (6) `cv2.dft` -> (7) log magnitude before shift -> (8) `swap_quadrants` + centered spectrum -> (9) circular mask `D < D0` -> (10) multiply real/imag planes -> (11) inverse `swap_quadrants` -> (12) `cv2.idft(DFT_SCALE | DFT_REAL_OUTPUT)` -> (13) reconstruct `YCrCb -> BGR(A)` (or normalize `[0, 1]` to `uint8`) -> (14) crop `[:orig_rows, :orig_cols]`.
 10. **GUI integration:** `IdealLowPassDFTPage` (`PX:GUI:FREQUENCY_DOMAIN:IDEAL_LOWPASS`) in `ui/pages/frequency_domain_pages.py` — provides `Prepare Spectrum`, cached synchronized `d0_slider`/`d0_spin`, and 4 frequency visualizations (`Spectrum Before Shifting`, `Centered Spectrum`, `Ideal Low-Pass Mask`, `Filtered Frequency Spectrum`).
 11. **Original C++ source:** `ideal_low_pass_dft.cpp`.
 
@@ -588,7 +588,7 @@ Click "Save Result" (or Ctrl+S) -> BaseToolPage.save_result()
 - **`ui/pages/`**: `dashboard_page.py` (`PX:GUI:DASHBOARD` + `CATEGORIES`), `base_tool_page.py` (`PX:GUI:BASE_TOOL_PAGE`), `editor_page.py` (`PX:GUI:EDITOR_STUDIO`), plus 9 category modules (`basics_pages.py`, `geometry_pages.py`, `histogram_pages.py`, `intensity_pages.py`, `smoothing_pages.py`, `edge_pages.py`, `frequency_domain_pages.py`, `morphology_pages.py`, `segmentation_pages.py`) implementing the 33 dedicated tool pages.
 - **`ui/widgets/`**: Reusable UI components (`image_viewer.py`, `input_mode_bar.py`, `comparison_canvas.py`, `academic_panel.py`, `histogram_canvas.py`, `kernel_view.py`, `tool_search.py`, `icons.py`).
 - **`ui/styles/`**: `theme.py` (`PX:GUI:STYLING`) holding `PALETTE` and `build_stylesheet()`.
-- **`tests/`**: `test_operations.py`, `test_smoothing_filters.py`, `test_histogram_equalization.py`, `test_ideal_low_pass_color.py`, `test_image_viewer_scaling.py`, `test_auto_run.py`, `test_editor_studio.py`, `test_rgb_grayscale_matrix.py`, `test_frequency_domain.py`, and `test_gui_integration.py`.
+- **`tests/`**: `test_operations.py`, `test_smoothing_filters.py`, `test_gaussian_filter.py`, `test_order_statistics_filters.py`, `test_median_filter.py`, `test_morphological_operations.py`, `test_log_segmentation.py`, `test_threshold_segmentation.py`, `test_histogram_equalization.py`, `test_ideal_low_pass_color.py`, `test_image_viewer_scaling.py`, `test_auto_run.py`, `test_labs_coverage_gaps.py`, `test_editor_studio.py`, `test_rgb_grayscale_matrix.py`, `test_frequency_domain.py`, `test_gui_integration.py`, `test_anpr_unit.py`, `test_anpr_integration.py`, `test_anpr_gui.py`, `test_anpr_navigation_audit.py`, and `test_audit_regressions.py` (22 test modules).
 - **`docs/`**: `CONCEPTS_GUIDE.md` (academic theory/formulas) and `CODE_DISCUSSION_INDEX.md` (code navigation, flow, and oral Q&A).
 
 ---
@@ -1172,8 +1172,8 @@ Click "Save Result" (or Ctrl+S) -> BaseToolPage.save_result()
    - Forward DFT internally zero-pads the image to optimal even `(m, n)`; after inverse DFT (`cv2.DFT_SCALE | cv2.DFT_REAL_OUTPUT`) and `[0, 1]` normalization, PixelLab crops `[:original_rows, :original_cols]` so output aligns directly with the input image dimensions.
    - **الشرح:** لأننا زودنا أصفار للـ padding في البداية فنتيجة الـ IDFT بتكون بالمقاس المكبر `(m, n)`، فبنقص الجزء الزيادة في الآخر عشان ترجع الصورة بنفس مقاسها الأصلي.
 
-### 26–30. Median Filter, Morphological Dilation/Erosion, LoG & Threshold Segmentation
-> Complete oral-defense Q&As (Questions #16–#19) covering `PX:SMOOTHING:MEDIAN`, `PX:MORPHOLOGY:DILATION`, `PX:MORPHOLOGY:EROSION`, `PX:SEGMENTATION:LOG`, and `PX:SEGMENTATION:THRESHOLD` are published in [docs/DOCTOR_QUESTIONS_AND_ANSWERS.md](DOCTOR_QUESTIONS_AND_ANSWERS.md#five-additional-toolbox-operations-2630-01_edge_threshold_segmentationcpp--02_median_dilation_erosioncpp).
+### 26–33. Median, Gaussian, Min/Max Filters, Dilation/Erosion, LoG & Threshold Segmentation
+> Complete oral-defense Q&As (Questions #16–#20) covering `PX:SMOOTHING:MEDIAN`, `PX:SMOOTHING:GAUSSIAN`, `PX:SMOOTHING:MIN`, `PX:SMOOTHING:MAX`, `PX:MORPHOLOGY:DILATION`, `PX:MORPHOLOGY:EROSION`, `PX:SEGMENTATION:LOG`, and `PX:SEGMENTATION:THRESHOLD` are published in [docs/DOCTOR_QUESTIONS_AND_ANSWERS.md](DOCTOR_QUESTIONS_AND_ANSWERS.md).
 
 ---
 

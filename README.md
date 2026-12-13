@@ -1,87 +1,124 @@
 # PixelLab | Image Processing Toolbox
 
-A modern **PySide6** desktop workstation implementing all classical image processing algorithms from the eight academic C++ OpenCV source files in clean, modular Python.
+A modern **PySide6** desktop workstation implementing classical digital image processing algorithms from **11 authoritative C++ OpenCV source files** and **18 Digital Image Processing Labs** in clean, modular Python — paired with an isolated **Editor Studio** and an offline **Applied AI Arabic Vehicle License Plate Recognition (ANPR)** workspace.
 
-## Features
+![PixelLab Dashboard](docs/screenshots/app/dashboard.png)
 
-- **33 Independent Operation Modules** organized across 9 academic categories:
-  1. **Image Basics** (`image_info`, `grayscale_conversion`, `min_max_intensity`)
-  2. **Geometric Transformations** (`translation`, `rotation`, `flipping`, `scaling`, `skewing`)
-  3. **Histogram Processing** (`histogram_calculation`, `histogram_equalization`)
-  4. **Intensity Transformations** (`negative`, `logarithmic`, `power_gamma`, `bit_plane_slicing`, `gray_level_slicing`)
-  5. **Smoothing Filters** (`traditional_filter`, `pyramidal_filter`, `circular_filter`, `cone_filter`, `gaussian_filter`, `median_filter`, `min_filter`, `max_filter`)
-  6. **Edge Detection** (`laplacian`, `sobel_horizontal`, `sobel_vertical`, `diagonal_edge`, `combined_edges`)
-  7. **Frequency Domain** (`ideal_low_pass_dft`)
-  8. **Morphological Operations** (`dilation`, `erosion`)
-  9. **Segmentation** (`log_segmentation`, `threshold_segmentation`)
-- **Strict Separation of Concerns**: Pure NumPy/OpenCV algorithms inside `operations/`, shared reactive immutable image state inside `core/`, and native Qt/Matplotlib UI inside `ui/`.
-- **Optical Studio Dark Interface**: Dashboard with 9 category cards (`3×3` grid), clean RGB/Grayscale input toolbar (`Open Image`, `RGB`, `Grayscale`), HiDPI true-scale `ImageViewer`, lazy per-tool **Auto Run** with debounced updates and manual `Run Now` fallback, live kernel/matrix & structuring-element inspectors, embedded dark Matplotlib histograms (supporting CLAHE + Classic Global HE), **YCrCb luminance color preservation** across both Histogram Equalization and Ideal Low-Pass DFT, binary stage preview for morphological workflows, and an Academic Concept & Formula panel on every tool page.
-- **Independent Editor Studio Workspace**: Separate non-destructive image editor (`editor/`, `ui/editor/`, `ui/pages/editor_page.py`) with its own `EditorDocument` isolated from Toolbox state, prominent empty-state Open CTA, grouped top toolbar & 8-tool grouped left rail (`Pan`, `Selection`, `Crop`, `Rotate`, `Flip`, `Resize`, `Adjust`, `PixelLab Ops`), interactive zoom/pan/crop canvas with aspect-ratio presets (`Free`, `1:1`, `4:3`, `16:9`, `Original`), Rectangular/Elliptical selections (move/resize/invert/feather), contextual 4-tab Inspector (`Tool`, `Adjust`, `Ops`, `History`), 9 LUT-accelerated **Light & Color** adjustments (including **Vibrance** and **Tint** with per-slider & group reset), live 25-operation search with collapsible Formula & Kernel details, clickable History step list (`MAX_HISTORY = 30`, `512 MB` RAM budget), background worker for large images (`>= 1 MP`), informative `EditorExportDialog` (`PNG`/`JPEG`/`BMP`), direct reuse of the 25 classic `operations/` algorithms via `editor/operation_adapter.py`, and explicit `Open in Editor` / `Send to Toolbox` transfers.
-- **Applied AI — Arabic Vehicle License Plate Recognition (`anpr/`, `ui/anpr/`, `ui/pages/plate_recognition_page.py`)**: Dedicated offline workspace targeting Egyptian plates (`YOLOv9-T-384` ONNX plate detector + `PP-OCRv5` DBNet & Arabic CTC recognition via `onnxruntime` CPU, conditional perspective correction, adaptive preprocessing, Arabic/digit normalization, configurable Egyptian format validation, manual ROI selection, editable RTL correction preserving raw OCR, and background `QThreadPool` execution). See [ARABIC_PLATE_RECOGNITION.md](ARABIC_PLATE_RECOGNITION.md).
-- **Strict Academic Scope**: Preserves every original kernel, normalization divisor, mathematical formula, and default parameter from the C++ sources without adding unauthorized algorithms.
+## Highlights & Capabilities
 
-## Project Structure
+### 1. Academic Image Processing Toolbox (33 Modules · 9 Categories)
+- **Image Basics (`3`):** `image_info`, `grayscale_conversion`, `min_max_intensity`
+- **Geometric Transformations (`5`):** `translation`, `rotation`, `flipping`, `scaling` (Academic `2×` crop, Custom X/Y, and Lab 04 ROI Zoom), `skewing`
+- **Histogram Processing (`2`):** `histogram_calculation` (with Lab 05 bright object highlight `detect_object`), `histogram_equalization` (Classic Global HE + CLAHE with `YCrCb` luminance color preservation)
+- **Intensity Transformations (`5`):** `negative`, `logarithmic`, `power_gamma`, `bit_plane_slicing`, `gray_level_slicing` (Lab 11 `100..200` + Legacy `130..200`, Preserve & Suppress modes)
+- **Smoothing Filters (`8`):** `traditional_filter` (`3×3 / 9`), `gaussian_filter` (Lab 12 `3×3 / 16`), `pyramidal_filter` (`5×5 / 81`), `circular_filter` (`5×5 / 21`), `cone_filter` (`5×5 / 25`), `median_filter` (Lab 15 Manual `3×3` + Legacy OpenCV `7×7`), `min_filter` (`3×3`), `max_filter` (`3×3`)
+- **Edge Detection (`5`):** `laplacian`, `sobel_horizontal` (`Gy`), `sobel_vertical` (`Gx`), `diagonal_edge` (`GD`), `combined_edges` (signed `CV_32F` responses)
+- **Frequency Domain (`1`):** `ideal_low_pass_dft` (optimal even zero-padded `cv2.dft`, cached quadrant-shifted spectrum, circular mask `D < D0`, `YCrCb` luminance color preservation & Academic Grayscale toggle)
+- **Morphological Operations (`2`):** `dilation`, `erosion` (`9×9 CV_8U` structuring element, `T=128` binary threshold + Legacy Demo `T=50` preset, Binary Input stage preview)
+- **Segmentation (`2`):** `log_segmentation` (`5×5` zero-sum LoG kernel, `CV_8UC1` Academic & signed `CV_32F` modes), `threshold_segmentation` (`T=128` across `0..255` + Legacy Demo `T=100` across `0..200`)
+- **Strict Academic Integrity:** Preserves original mathematical formulas, kernels, normalization divisors, and default parameters from the C++ references without adding unauthorized algorithms to the Toolbox.
+
+### 2. Independent Editor Studio Workspace (25 Integrated Operations)
+![PixelLab Editor Studio](docs/screenshots/app/editor_studio.png)
+- Isolated `EditorDocument` (`editor/`) completely decoupled from the Toolbox `ImageState`, with explicit `Open in Editor` and `Send to Toolbox` transfers.
+- Non-destructive Undo/Redo & clickable History (`MAX_HISTORY = 30`, `512 MB` RAM budget), interactive zoom/pan/Before-After split canvas, crop with aspect-ratio presets (`Free`, `1:1`, `4:3`, `16:9`, `Original`), and movable/resizable Rectangular/Elliptical selections with invert & Gaussian feathering (`0..40 px`).
+- 9 LUT-accelerated **Light & Color** adjustments (`Brightness`, `Exposure`, `Contrast`, `Gamma`, `Saturation`, `Vibrance`, `Hue`, `Temperature`, `Tint`), live search across the **25** classic Toolbox algorithms via `editor/operation_adapter.py`, background `QThreadPool` processing (`>= 1 MP`), and `PNG`/`JPEG`/`BMP` export.
+
+### 3. Applied AI — Arabic Vehicle License Plate Recognition (`anpr/`)
+![Arabic Plate OCR Workspace](docs/screenshots/anpr/06_arabic_ocr_result.png)
+- Completely isolated offline workspace under **`APPLIED AI → Arabic Plate OCR`**, running 100% locally on CPU via **ONNX Runtime** (`YOLOv9-T-384` plate detector + `PP-OCRv5` DBNet text detector + `PP-OCRv5` Arabic CTC recognizer).
+- Conditional perspective/affine deskewing, adaptive preprocessing variants, `visual_ltr_to_logical()` RTL decoding, NFC & digit normalization (`٠-٩` / `۰-۹` <-> `0-9`) with zero silent Arabic letter substitution, configurable Egyptian format validation (Cairo `3+3`, Giza `4+2`, Governorates `4+3`, 17-letter set), manual ROI selection, and editable RTL results preserving raw OCR output. See [ARABIC_PLATE_RECOGNITION.md](ARABIC_PLATE_RECOGNITION.md).
+
+## Architecture Overview
 
 ```text
 ImageProcessingToolbox/
-├── main.py                  # Desktop entry point
-├── PixelLab.spec            # PyInstaller --windowed --onedir build spec
-├── requirements.txt         # Runtime and test dependencies
-├── README.md                # Setup and usage instructions
-├── ARABIC_PLATE_RECOGNITION.md # Applied AI ANPR architecture, models, & evaluation
-├── PROJECT_MAP.md           # C++ source -> Python module -> GUI mapping
-├── anpr/                    # Isolated 9-stage Arabic License Plate Recognition package
+├── main.py                       # Desktop entry point (HiDPI + Optical Studio Dark theme)
+├── PixelLab.spec                 # PyInstaller --windowed --onedir build specification
+├── requirements.txt              # Runtime and test dependencies
+├── PROJECT_MAP.md                # C++ source -> Python module -> GUI mapping
+├── ARABIC_PLATE_RECOGNITION.md   # Applied AI ANPR architecture, models, & evaluation
+├── anpr/                         # Isolated 9-stage offline Arabic License Plate Recognition package
 ├── assets/
-│   ├── branding/            # Official logo PNG, square P icon PNG, and 7-size ICO
-│   └── models/anpr/         # Verified offline ONNX weights + SHA-256 manifest
-├── core/                    # Input validation, Unicode-safe I/O, capability matrix, built-in samples, ImageState
-├── editor/                  # Isolated EditorDocument, Selection masks, BasicEdits, 25-operation adapter
-├── operations/              # 33 standalone image processing modules (9 packages)
-├── packaging/               # Icon generator, build, install, uninstall PowerShell scripts
-├── ui/                      # PySide6 dark theme, reusable widgets, dashboard, 33 tool pages, Editor Studio, ANPR
-├── docs/
-│   └── CONCEPTS_GUIDE.md    # Academic formulas, kernels, parameters, and concepts
-└── tests/                   # Unit tests and PySide6 GUI integration tests
+│   ├── branding/                 # Official logo PNG, square P icon PNG, and 7-size ICO
+│   └── models/anpr/              # Verified offline ONNX weights + SHA-256 manifest + notices
+├── core/                         # Input validation, Unicode-safe I/O, capability matrix, ImageState
+├── editor/                       # Isolated EditorDocument, Selection masks, BasicEdits, 25-op adapter
+├── operations/                   # 33 standalone image processing modules across 9 packages
+├── packaging/                    # Icon generator, build, install, uninstall PowerShell scripts
+├── ui/                           # PySide6 theme, widgets, Dashboard, 33 tool pages, Editor, ANPR
+├── docs/                         # Concepts guide, code discussion index, Q&A, Visual QA screenshots
+└── tests/                        # 22 pytest suites (unit, integration, GUI, real-ONNX, regressions)
 ```
 
 ## Installation & Launch
 
-1. Ensure **Python 3.10+** is installed.
+1. Ensure **Python 3.10+** (verified on Python `3.11.9` on Windows 10/11).
 2. Install dependencies:
 
-   ```bash
+   ```powershell
    pip install -r requirements.txt
    ```
 
 3. Launch the desktop application:
 
-   ```bash
+   ```powershell
    python main.py
    ```
 
-4. Run the test suite:
+4. Run the full test suite (`249` tests passing across unit, Editor, GUI, real-ONNX ANPR, and audit regressions):
 
-   ```bash
+   ```powershell
    python -m pytest -v
    ```
 
 ## Keyboard Shortcuts
 
-- `Ctrl+O`: Load an image from disk
-- `Ctrl+K`: Open Quick Tool Search palette
-- `F5`: Run / Recalculate the currently open Toolbox tool operation
-- `Ctrl+S`: Export the processed or edited output image
+- `Ctrl+O`: Load an image into the active workspace (`Toolbox`, `Editor Studio`, or `Arabic Plate OCR`)
+- `Ctrl+K`: Open Quick Tool Search command palette (multi-word search across all 33 tools & workspaces)
+- `F5`: Run / Recalculate the active Toolbox operation or start `Arabic Plate OCR` recognition
+- `Ctrl+S`: Export the processed, edited, or recognized output
 - `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`: Undo / Redo inside Editor Studio
 - `Escape`: Cancel active Editor preview, Crop frame, or Selection mask
 - `Ctrl+=` / `Ctrl+-` / `Ctrl+0` / `Ctrl+1`: Zoom In / Zoom Out / Fit to View / 1:1 Actual Size inside Editor Studio
 - `V`, `M`, `C`, `R`, `F`, `S`, `A`, `P`, `B`: Quick-switch Editor Studio tools and Before/After split view (when no input box is focused)
 
-## Official Branding & Windows Packaging
+## Offline ONNX Models & Integrity Verification
 
-Official logo assets are stored under `assets/branding/` (`pixellab_logo.png`, `pixellab_icon.png`, and multi-resolution `pixellab_icon.ico` with sizes `16`–`256`). See [README_PACKAGING.md](packaging/README_PACKAGING.md) and [README_BRANDING.md](assets/branding/README_BRANDING.md) for icon regeneration and Windows build/install instructions:
+The three verified ONNX models (`19.66 MB` total) are stored locally in `assets/models/anpr/` alongside `manifest.json` and `LICENSE_NOTICES.md`, and are verified via SHA-256 checksums before inference:
+
+| Model | Role | Size | License |
+|---|---|---|---|
+| `yolo-v9-t-384-license-plates-end2end.onnx` | License plate detection | 7.41 MB | MIT (training data CC BY 4.0) |
+| `ch_PP-OCRv5_det_mobile.onnx` | In-plate text region detection | 4.60 MB | Apache-2.0 |
+| `arabic_PP-OCRv5_rec_mobile.onnx` | Arabic & digit CTC recognition | 7.65 MB | Apache-2.0 |
+
+Runtime resolution order (`anpr/model_manager.py`): `PIXELLAB_ANPR_MODELS_DIR` → `%LOCALAPPDATA%\PixelLab\models\anpr` → PyInstaller `_MEIPASS\assets\models\anpr` → `assets\models\anpr`. No silent network downloads occur; if weights are removed, the UI requires explicit user confirmation before downloading over HTTPS with SHA-256 verification.
+
+## Windows Packaging (Build from Source)
+
+Pre-built `dist/` binaries are not committed to Git. To build a standalone Windows `--onedir` executable (`PixelLab.exe`) from source:
 
 ```powershell
+python -m pip install pyinstaller
 python packaging\generate_icon.py
 powershell -ExecutionPolicy Bypass -File packaging\build_pixel_lab.ps1
 powershell -ExecutionPolicy Bypass -File packaging\install_pixel_lab.ps1
 ```
+
+See [packaging/README_PACKAGING.md](packaging/README_PACKAGING.md) and [assets/branding/README_BRANDING.md](assets/branding/README_BRANDING.md) for branding and uninstallation details.
+
+## Known Limitations
+
+- **Real-World Street OCR Accuracy (`NOT VERIFIED`):** Quantitative ANPR evaluation in this repository was measured on controlled synthetic Egyptian vehicle scenes (`anpr/evaluation.py`). Real-world street accuracy under heavy motion blur, glare, worn plates, or extreme oblique angles has **not** been benchmarked against an external labeled real-world dataset.
+- **General vs. Plate-Fine-Tuned OCR:** `arabic_PP-OCRv5_rec_mobile.onnx` is a general Arabic OCR model; visually similar characters (`ح`/`ج`/`خ`, `١`/`ا`, `٢`/`٣`) under degradation should be checked using the editable RTL field (which preserves `raw_ocr_text`).
+- **Windows Executable Signing:** Locally built `PixelLab.exe` bundles are unsigned (no Authenticode certificate).
+
+## Documentation & Licensing
+
+- [PROJECT_MAP.md](PROJECT_MAP.md) & [docs/PROJECT_MAP.md](docs/PROJECT_MAP.md) — C++ source to Python module to GUI mapping
+- [docs/CONCEPTS_GUIDE.md](docs/CONCEPTS_GUIDE.md) — Academic formulas, kernels, capability matrix, and Studio architecture
+- [docs/CODE_DISCUSSION_INDEX.md](docs/CODE_DISCUSSION_INDEX.md) — `PX:` code navigation tags and oral-defense Q&A
+- [docs/DOCTOR_QUESTIONS_AND_ANSWERS.md](docs/DOCTOR_QUESTIONS_AND_ANSWERS.md) — Printable academic Q&A reference
+- [ARABIC_PLATE_RECOGNITION.md](ARABIC_PLATE_RECOGNITION.md) — ANPR pipeline architecture and benchmark methodology
+- [assets/models/anpr/LICENSE_NOTICES.md](assets/models/anpr/LICENSE_NOTICES.md) — Third-party ONNX model provenance and licenses (MIT / Apache-2.0)
