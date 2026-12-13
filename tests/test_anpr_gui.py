@@ -168,11 +168,14 @@ def test_anpr_gui_isolation_navigation_manual_edit_and_responsive_layouts(
 def test_capture_visual_qa_screenshots_with_real_onnx_models(
     qt_app: QApplication, tmp_path: Path
 ) -> None:
-    """Render live real-ONNX GUI states and save the 10 Visual QA screenshots."""
-    shot_dir = Path("docs/screenshots/anpr")
+    """Render live real-ONNX GUI states and verify Visual QA screenshots + recognition outputs."""
+    update_docs = os.environ.get("PIXELLAB_UPDATE_SCREENSHOTS") == "1"
+    shot_dir = Path("docs/screenshots/anpr") if update_docs else (tmp_path / "anpr_shots")
     shot_dir.mkdir(parents=True, exist_ok=True)
 
     window = MainWindow()
+    if not update_docs:
+        window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
     window.resize(1366, 768)
     window.show()
     window.navigate_to("plate_recognition")
@@ -184,7 +187,7 @@ def test_capture_visual_qa_screenshots_with_real_onnx_models(
     window.grab().save(str(shot_dir / "01_empty_workspace.png"))
 
     # Prepare single vehicle image
-    scene1, gts1 = generate_synthetic_vehicle_scene([("أ ب ج", "4521")], condition="clean")
+    scene1, _ = generate_synthetic_vehicle_scene([("أ ب ج", "4521")], condition="clean")
     p1 = tmp_path / "egypt_car_1.png"
     save_image(scene1, p1)
     page.load_image_from_path(p1)
@@ -193,10 +196,12 @@ def test_capture_visual_qa_screenshots_with_real_onnx_models(
     # 2. Uploaded vehicle image
     window.grab().save(str(shot_dir / "02_uploaded_vehicle.png"))
 
-    # Run real ONNX recognition
+    # Run real ONNX recognition and verify actual Arabic OCR output
     assert page.run_recognition() is True
     assert _pump_until(qt_app, lambda: not page.is_busy and page.has_result(), timeout_sec=20.0)
     qt_app.processEvents()
+    assert page.current_result is not None and len(page.current_result.plates) == 1
+    assert page.current_result.plates[0].display_arabic_text == "أ ب ج ٤٥٢١"
 
     # 3-6. Detected plate bbox, original crop, corrected/preprocessed crop, Arabic OCR result
     window.grab().save(str(shot_dir / "03_detected_plate_bbox.png"))
@@ -218,6 +223,8 @@ def test_capture_visual_qa_screenshots_with_real_onnx_models(
     page.manual_select_btn.setChecked(False)
     assert page.run_manual_region(tilted_gts[0].bbox) is True
     assert _pump_until(qt_app, lambda: not page.is_busy and page.has_result(), timeout_sec=20.0)
+    assert page.current_result is not None and len(page.current_result.plates) == 1
+    assert page.current_result.plates[0].normalized_text != ""
     page.edit_result_input.setText("م ن ه ٩١٨٢")
     qt_app.processEvents()
     window.grab().save(str(shot_dir / "08_manual_text_correction.png"))
@@ -232,6 +239,7 @@ def test_capture_visual_qa_screenshots_with_real_onnx_models(
     assert page.run_recognition() is True
     assert _pump_until(qt_app, lambda: not page.is_busy and page.has_result(), timeout_sec=20.0)
     qt_app.processEvents()
+    assert page.current_result is not None and len(page.current_result.plates) == 2
     window.grab().save(str(shot_dir / "09_multiple_plates.png"))
 
     # 10. No detection state (blank road scene)
@@ -242,6 +250,7 @@ def test_capture_visual_qa_screenshots_with_real_onnx_models(
     assert page.run_recognition() is True
     assert _pump_until(qt_app, lambda: not page.is_busy and page.has_result(), timeout_sec=20.0)
     qt_app.processEvents()
+    assert page.current_result is not None and len(page.current_result.plates) == 0
     window.grab().save(str(shot_dir / "10_low_conf_or_no_detection.png"))
 
     # Verify all 10 screenshots exist and are non-empty
@@ -258,5 +267,6 @@ def test_capture_visual_qa_screenshots_with_real_onnx_models(
     assert page.run_recognition() is True
     assert _pump_until(qt_app, lambda: not page.is_busy and page.has_result(), timeout_sec=20.0)
     assert page.current_result is not None and len(page.current_result.plates) == 1
+    assert page.current_result.plates[0].display_arabic_text == "أ ب ج ٤٥٢١"
 
     window.close()

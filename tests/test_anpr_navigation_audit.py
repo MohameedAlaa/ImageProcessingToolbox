@@ -207,6 +207,7 @@ def test_plate_page_initializes_safely_when_models_missing(
     empty_mgr = ModelManager(search_dirs=[tmp_path])
     missing_pipe = ANPRPipeline(model_manager=empty_mgr)
     page = PlateRecognitionPage(pipeline=missing_pipe)
+    page.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
     page.show()
     qt_app.processEvents()
 
@@ -229,10 +230,13 @@ def test_capture_navigation_and_search_visual_qa_screenshots(
     qt_app: QApplication, tmp_path: Path
 ) -> None:
     """Capture the 7 live Visual QA screenshots proving sidebar, search, and OCR rendering."""
-    shot_dir = Path("docs/screenshots/anpr_nav")
+    update_docs = os.environ.get("PIXELLAB_UPDATE_SCREENSHOTS") == "1"
+    shot_dir = Path("docs/screenshots/anpr_nav") if update_docs else (tmp_path / "anpr_nav_shots")
     shot_dir.mkdir(parents=True, exist_ok=True)
 
     window = MainWindow()
+    if not update_docs:
+        window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
     window.resize(1366, 768)
     window.show()
     qt_app.processEvents()
