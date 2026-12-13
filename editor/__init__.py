@@ -1,0 +1,70 @@
+# ============================================================
+# PIXELLAB EDITOR STUDIO: DOMAIN PACKAGE EXPORTS
+# SEARCH TAG: PX:EDITOR:INIT
+# PURPOSE: Expose independent EditorDocument, Selection, BasicEdits, and OperationAdapter.
+# ============================================================
+"""Pure Python domain layer for PixelLab Editor Studio (zero Qt dependencies)."""
+
+from editor.basic_edits import (
+    INTERPOLATION_MAP,
+    AdjustmentParams,
+    apply_adjustments,
+    crop_image,
+    flip_horizontal,
+    flip_vertical,
+    resize_image,
+    rotate_180,
+    rotate_90_ccw,
+    rotate_90_cw,
+    rotate_free,
+)
+from editor.document import EditorDocument, HistoryEntry
+from editor.operation_adapter import (
+    EDITOR_OPERATIONS,
+    EditorOpExecutionResult,
+    EditorOperationSpec,
+    ParamSpec,
+    execute_editor_operation,
+    get_editor_operation,
+    list_operations_by_category,
+    search_editor_operations,
+)
+from editor.selection import (
+    MAX_FEATHER_RADIUS,
+    SelectionShape,
+    SelectionState,
+    build_selection_mask,
+    clamp_selection,
+    composite_with_mask,
+)
+
+__all__ = [
+    "AdjustmentParams",
+    "EDITOR_OPERATIONS",
+    "EditorDocument",
+    "EditorOpExecutionResult",
+    "EditorOperationSpec",
+    "HistoryEntry",
+    "INTERPOLATION_MAP",
+    "MAX_FEATHER_RADIUS",
+    "ParamSpec",
+    "SelectionShape",
+    "SelectionState",
+    "apply_adjustments",
+    "build_selection_mask",
+    "clamp_selection",
+    "composite_with_mask",
+    "crop_image",
+    "execute_editor_operation",
+    "flip_horizontal",
+    "flip_vertical",
+    "get_editor_operation",
+    "list_operations_by_category",
+    "resize_image",
+    "rotate_180",
+    "rotate_90_ccw",
+    "rotate_90_cw",
+    "rotate_free",
+    "search_editor_operations",
+]
+

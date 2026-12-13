@@ -1,0 +1,636 @@
+# ============================================================
+# PIXELLAB APPLICATION: ENTRY POINT
+# SEARCH TAG: PX:APP:ENTRY
+# PURPOSE: Initialize Qt application, apply dark theme, and launch MainWindow.
+# ============================================================
+"""Application launcher for PixelLab | Image Processing Toolbox."""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import QApplication
+
+from core.image_io import load_image
+from ui.main_window import MainWindow
+from ui.styles.theme import build_stylesheet
+from ui.widgets.branding import load_app_icon
+
+
+def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: str) -> None:
+    """Execute automated GUI verification when PIXELLAB_SELF_TEST_OUT is explicitly set."""
+    try:
+        img_path = os.environ.get("PIXELLAB_SELF_TEST_IMG", "")
+        save_path = os.environ.get("PIXELLAB_SELF_TEST_SAVE", "")
+        dft_save_path = os.environ.get("PIXELLAB_SELF_TEST_DFT_SAVE", "")
+
+        loaded = window.load_image_from_path(img_path)
+        src = window.image_state.get_image()
+        loaded_shape = list(src.shape) if src is not None else None
+
+        # Verify sample test buttons were removed from user-facing toolbar
+        dash_bar = window.dashboard_page.input_mode_bar
+        sample_buttons_removed = (
+            not hasattr(dash_bar, "btn_rgb_sample")
+            and not hasattr(dash_bar, "btn_gray_sample")
+        )
+
+        # Verify Auto Run default ON: lazy execution on entry + cache reuse on revisit
+        import time
+
+        auto_run_default_on = window.image_state.auto_run_enabled is True
+        window.navigate_to("traditional_filter")
+        trad_page = window.get_tool_page("traditional_filter")
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline and trad_page._execution_count < 1:
+            app.processEvents()
+            time.sleep(0.01)
+        trad_first_count = trad_page._execution_count
+        trad_first_result = trad_page.has_result()
+
+        window.navigate_to("rotation")
+        app.processEvents()
+        window.navigate_to("traditional_filter")
+        revisit_end = time.monotonic() + 0.08
+        while time.monotonic() < revisit_end:
+            app.processEvents()
+            time.sleep(0.01)
+        trad_revisit_count = trad_page._execution_count
+        auto_run_verified = bool(
+            auto_run_default_on
+            and trad_first_count == 1
+            and trad_first_result
+            and trad_revisit_count == 1
+        )
+
+        # Reload clean input and switch to manual execution for deterministic per-tool loop
+        window.image_state.set_auto_run_enabled(False)
+        window.load_image_from_path(img_path)
+
+        tools_to_test = [
+            "image_info",
+            "grayscale_conversion",
+            "min_max_intensity",
+            "rotation",
+            "histogram_calculation",
+            "histogram_equalization",
+            "negative",
+            "logarithmic",
+            "power_gamma",
+            "bit_plane_slicing",
+            "gray_level_slicing",
+            "traditional_filter",
+            "gaussian_filter",
+            "pyramidal_filter",
+            "circular_filter",
+            "cone_filter",
+            "median_filter",
+            "min_filter",
+            "max_filter",
+            "sobel_horizontal",
+            "combined_edges",
+            "dilation",
+            "erosion",
+            "log_segmentation",
+            "threshold_segmentation",
+        ]
+
+        results: dict[str, dict[str, object]] = {}
+        for tid in tools_to_test:
+            window.navigate_to(tid)
+            page = window.get_tool_page(tid)
+            ok = page.run_operation()
+            res_img = page.get_result_image()
+            results[tid] = {
+                "ok": ok,
+                "shape": list(res_img.shape) if res_img is not None else None,
+            }
+
+        # Verify specific behaviors for the 5 new Toolbox operations in frozen build
+        import numpy as np
+
+        window.navigate_to("median_filter")
+        med_page = window.get_tool_page("median_filter")
+        med_gray = med_page.get_result_image()
+        med_page.color_mode_checkbox.setChecked(True)  # type: ignore[attr-defined]
+        med_color_ok = med_page.run_operation()
+        med_color = med_page.get_result_image()
+        med_page.reset_parameters()
+        results["median_filter_modes"] = {
+            "ok": bool(
+                med_gray is not None
+                and med_gray.ndim == 2
+                and med_color_ok
+                and med_color is not None
+                and med_color.ndim == 3
+            ),
+        }
+
+        dil_page = window.get_tool_page("dilation")
+        ero_page = window.get_tool_page("erosion")
+        dil_res = dil_page.get_result_image()
+        ero_res = ero_page.get_result_image()
+        results["morphology_pair"] = {
+            "ok": bool(
+                dil_res is not None
+                and ero_res is not None
+                and dil_page.binary_viewer.has_image()  # type: ignore[attr-defined]
+                and ero_page.binary_viewer.has_image()  # type: ignore[attr-defined]
+                and set(np.unique(dil_res)).issubset({0, 255})
+                and set(np.unique(ero_res)).issubset({0, 255})
+                and int(np.count_nonzero(dil_res)) > int(np.count_nonzero(ero_res))
+            ),
+        }
+
+        window.navigate_to("log_segmentation")
+        log_page = window.get_tool_page("log_segmentation")
+        log_acad = log_page.get_result_image()
+        log_page.mode_combo.setCurrentIndex(1)  # type: ignore[attr-defined]
+        log_signed_ok = log_page.run_operation()
+        log_signed = log_page.get_result_image()
+        log_page.reset_parameters()
+        results["log_segmentation_modes"] = {
+            "ok": bool(
+                log_acad is not None
+                and log_signed_ok
+                and log_signed is not None
+                and not np.array_equal(log_acad, log_signed)
+            ),
+        }
+
+        window.navigate_to("threshold_segmentation")
+        thr_page = window.get_tool_page("threshold_segmentation")
+        thr_res = thr_page.get_result_image()
+        results["threshold_segmentation_binary"] = {
+            "ok": bool(
+                thr_res is not None
+                and thr_res.ndim == 2
+                and set(np.unique(thr_res)).issubset({0, 255})
+            ),
+        }
+
+        # Verify Scaling in both Academic Mode and Custom Mode
+        window.navigate_to("scaling")
+        scale_page = window.get_tool_page("scaling")
+        scale_page.academic_radio.setChecked(True)  # type: ignore[attr-defined]
+        scale_page._on_mode_changed()  # type: ignore[attr-defined]
+        acad_ok = scale_page.run_operation()
+        acad_img = scale_page.get_result_image()
+
+        scale_page.custom_radio.click()  # type: ignore[attr-defined]
+        scale_page.aspect_ratio_checkbox.setChecked(False)  # type: ignore[attr-defined]
+        scale_page.scale_x_spin.setValue(0.50)  # type: ignore[attr-defined]
+        scale_page.scale_y_spin.setValue(2.00)  # type: ignore[attr-defined]
+        custom_ok = scale_page.run_operation()
+        custom_img = scale_page.get_result_image()
+
+        scale_page.roi_radio.setChecked(True)  # type: ignore[attr-defined]
+        scale_page._on_mode_changed()  # type: ignore[attr-defined]
+        scale_page.aspect_ratio_checkbox.setChecked(False)  # type: ignore[attr-defined]
+        scale_page.scale_x_spin.setValue(2.0)  # type: ignore[attr-defined]
+        scale_page.scale_y_spin.setValue(2.0)  # type: ignore[attr-defined]
+        roi_ok = scale_page.run_operation()
+        roi_img = scale_page.get_result_image()
+
+        results["scaling_academic"] = {
+            "ok": acad_ok,
+            "shape": list(acad_img.shape) if acad_img is not None else None,
+        }
+        results["scaling_custom"] = {
+            "ok": custom_ok,
+            "shape": list(custom_img.shape) if custom_img is not None else None,
+        }
+        results["scaling_roi_zoom"] = {
+            "ok": roi_ok,
+            "shape": list(roi_img.shape) if roi_img is not None else None,
+        }
+
+        window.navigate_to("histogram_calculation")
+        hist_page = window.get_tool_page("histogram_calculation")
+        hist_page.detect_checkbox.setChecked(True)  # type: ignore[attr-defined]
+        det_ok = hist_page.run_operation()
+        det_img = hist_page.get_result_image()
+        hist_page.reset_parameters()
+        results["histogram_bright_object"] = {
+            "ok": bool(det_ok and det_img is not None and det_img.ndim == 2),
+            "shape": list(det_img.shape) if det_img is not None else None,
+        }
+
+        # Verify Frequency Domain: Ideal Low-Pass Filter (DFT) with cached forward DFT
+        import numpy as np
+
+        window.navigate_to("ideal_low_pass_dft")
+        dft_page = window.get_tool_page("ideal_low_pass_dft")
+        dft_ok = dft_page.run_operation()
+        dft_img_default = dft_page.get_result_image()
+        dft_prepare_after_run = dft_page._prepare_count  # type: ignore[attr-defined]
+        dft_slider_ok = dft_page.apply_cutoff(15)  # type: ignore[attr-defined]
+        dft_img_updated = dft_page.get_result_image()
+        dft_cache_reused = (
+            dft_page._prepare_count == dft_prepare_after_run == 1  # type: ignore[attr-defined]
+            and dft_img_default is not None
+            and dft_img_updated is not None
+            and not np.array_equal(dft_img_default, dft_img_updated)
+        )
+        results["ideal_low_pass_dft"] = {
+            "ok": bool(
+                dft_ok
+                and dft_slider_ok
+                and dft_cache_reused
+                and dft_img_updated is not None
+                and dft_img_updated.ndim == 3
+            ),
+            "shape": list(dft_img_updated.shape) if dft_img_updated is not None else None,
+            "dft_cache_reused": dft_cache_reused,
+        }
+        dft_saved_file = None
+        dft_reloaded_shape = None
+        if dft_save_path:
+            dft_saved_file = str(dft_page.save_result_to_path(dft_save_path))
+            dft_reloaded = load_image(dft_saved_file)
+            dft_reloaded_shape = list(dft_reloaded.shape)
+
+        # Also verify Academic Grayscale DFT mode produces 2D grayscale output
+        dft_page.preserve_color_checkbox.setChecked(False)  # type: ignore[attr-defined]
+        dft_gray_ok = dft_page.run_operation()
+        dft_gray_img = dft_page.get_result_image()
+        results["ideal_low_pass_dft_gray"] = {
+            "ok": bool(dft_gray_ok and dft_gray_img is not None and dft_gray_img.ndim == 2),
+            "shape": list(dft_gray_img.shape) if dft_gray_img is not None else None,
+        }
+        dft_page.preserve_color_checkbox.setChecked(True)  # type: ignore[attr-defined]
+
+        # Save result from Combined Edges and reload to verify disk I/O
+        window.navigate_to("combined_edges")
+        edges_page = window.get_tool_page("combined_edges")
+        edges_page.run_operation()
+        saved_file = str(edges_page.save_result_to_path(save_path))
+        reloaded = load_image(saved_file)
+
+        # Verify Histogram Equalization CLAHE vs Classic (RGB YCrCb) & non-destructive RGB/Gray switching
+        window.image_state.load_rgb_sample()
+        rgb_snap = window.image_state.get_source_image()
+        window.navigate_to("histogram_equalization")
+        eq_page = window.get_tool_page("histogram_equalization")
+        eq_page.clahe_radio.setChecked(True)  # type: ignore[attr-defined]
+        eq_page._on_params_changed()  # type: ignore[attr-defined]
+        clahe_rgb_ok = eq_page.run_operation()
+        clahe_rgb_img = eq_page.get_result_image()
+
+        eq_page.classic_radio.click()  # type: ignore[attr-defined]
+        classic_rgb_ok = eq_page.run_operation()
+        classic_rgb_img = eq_page.get_result_image()
+
+        switched_gray = window.image_state.set_input_mode("grayscale")
+        gray_view = window.image_state.get_image()
+        eq_page.clahe_radio.click()  # type: ignore[attr-defined]
+        clahe_gray_ok = eq_page.run_operation()
+        clahe_gray_img = eq_page.get_result_image()
+        switched_back = window.image_state.set_input_mode("rgb")
+        restored_rgb = window.image_state.get_image()
+
+        rgb_gray_roundtrip_ok = bool(
+            switched_gray
+            and switched_back
+            and gray_view is not None
+            and gray_view.ndim == 2
+            and rgb_snap is not None
+            and restored_rgb is not None
+            and np.array_equal(rgb_snap, restored_rgb)
+        )
+        results["histogram_equalization_clahe_rgb"] = {
+            "ok": bool(
+                clahe_rgb_ok and clahe_rgb_img is not None and clahe_rgb_img.ndim == 3
+            ),
+            "shape": list(clahe_rgb_img.shape) if clahe_rgb_img is not None else None,
+        }
+        results["histogram_equalization_classic_rgb"] = {
+            "ok": bool(
+                classic_rgb_ok and classic_rgb_img is not None and classic_rgb_img.ndim == 3
+            ),
+            "shape": list(classic_rgb_img.shape) if classic_rgb_img is not None else None,
+        }
+        results["histogram_equalization_clahe_gray"] = {
+            "ok": bool(
+                clahe_gray_ok and clahe_gray_img is not None and clahe_gray_img.ndim == 2
+            ),
+            "shape": list(clahe_gray_img.shape) if clahe_gray_img is not None else None,
+        }
+        results["rgb_gray_roundtrip"] = {"ok": rgb_gray_roundtrip_ok}
+
+        window.load_image_from_path(img_path)
+
+        # Verify Editor Studio workspace isolation, 25-op adapter, selection, Undo/Redo, export, & transfer
+        from editor.selection import SelectionState
+        from operations.intensity import negative as _op_neg
+
+        tb_before = window.image_state.get_image()
+        window.navigate_to("editor_studio")
+        ed_page = window.editor_page
+        ed_loaded = ed_page.load_image_from_path(img_path)
+        ed_orig = ed_page.document.get_working_image()
+        ed_isolated = bool(
+            tb_before is not None
+            and window.image_state.get_image() is not None
+            and np.array_equal(tb_before, window.image_state.get_image())
+            and ed_orig is not None
+        )
+        ed_page.select_operation("negative")
+        ed_page.preview_selected_operation()
+        ed_equiv = bool(
+            ed_page.document.has_preview()
+            and ed_orig is not None
+            and np.array_equal(ed_page.document.get_display_image(), _op_neg.apply(ed_orig))
+        )
+        ed_page.cancel_preview()
+
+        ed_page.document.set_selection(SelectionState(shape="rect", x=10, y=10, width=80, height=60))
+        ed_page._sync_ui_state()
+        ed_page.select_operation("negative")
+        ed_page.scope_sel_radio.setChecked(True)
+        ed_page.apply_selected_operation()
+        ed_sel_work = ed_page.document.get_working_image()
+        ed_sel_ok = bool(
+            ed_orig is not None
+            and ed_sel_work is not None
+            and np.array_equal(ed_sel_work[0:10, 0:10], ed_orig[0:10, 0:10])
+        )
+        ed_undo_ok = ed_page.undo() and ed_page.redo()
+
+        # Verify refined Editor Studio controls (search, vibrance/tint, crop aspect, history jump, export)
+        from editor.operation_adapter import search_editor_operations
+
+        ed_search_ok = len(search_editor_operations("sobel")) == 4
+        ed_page.tool_rail_buttons["crop"].click()
+        ed_page.crop_aspect_combo.setCurrentIndex(ed_page.crop_aspect_combo.findData("1:1"))
+        ed_crop_sq = ed_page.canvas.get_crop_rect()
+        ed_crop_aspect_ok = bool(ed_crop_sq is not None and abs(ed_crop_sq[2] - ed_crop_sq[3]) <= 1)
+        ed_page.cancel_crop()
+
+        ed_page.tool_rail_buttons["adjust"].click()
+        ed_page._adj_controls["vibrance"][1].setValue(30)
+        ed_page._adj_controls["tint"][1].setValue(-15)
+        ed_adj_ok = ed_page.apply_adjustments()
+        ed_hist_ok = (
+            ed_page.history_list.count() == ed_page.document.history_count
+            and ed_page.jump_to_history(0)
+            and ed_page.jump_to_history(ed_page.document.history_count - 1)
+        )
+
+        editor_shot_out = os.environ.get("PIXELLAB_SELF_TEST_EDITOR_SHOT", "")
+        editor_shot_saved = None
+        if editor_shot_out:
+            ed_page._refresh_canvas(reset_view=True)
+            app.processEvents()
+            window.grab().save(editor_shot_out)
+            editor_shot_saved = editor_shot_out
+
+        editor_save_path = os.environ.get("PIXELLAB_SELF_TEST_EDITOR_SAVE", "")
+        ed_export_ok = True
+        if editor_save_path:
+            out_ed = ed_page.export_to_path(editor_save_path)
+            ed_export_ok = out_ed.is_file() and load_image(out_ed).shape == (660, 1267, 3)
+
+        ed_page._apply_quick_transform("rot_cw")
+        ed_send_ok = ed_page.send_to_toolbox()
+        tb_after_send = window.image_state.get_image()
+        ed_roundtrip_ok = bool(
+            ed_send_ok and tb_after_send is not None and tb_after_send.shape == (1267, 660, 3)
+        )
+        editor_studio_verified = bool(
+            ed_loaded
+            and ed_isolated
+            and ed_equiv
+            and ed_sel_ok
+            and ed_undo_ok
+            and ed_search_ok
+            and ed_crop_aspect_ok
+            and ed_adj_ok
+            and ed_hist_ok
+            and ed_export_ok
+            and ed_roundtrip_ok
+        )
+        window.load_image_from_path(img_path)
+
+        # Optional frozen verification for Arabic License Plate Recognition (offline ONNX)
+        plate_img_path = os.environ.get("PIXELLAB_SELF_TEST_PLATE_IMG", "")
+        plate_recognition_verified = None
+        plate_sidebar_verified = None
+        plate_search_aliases_verified = None
+        plate_missing_page_verified = None
+        plate_recognized_text = None
+        plate_ocr_confidence = None
+        plate_detection_confidence = None
+        plate_timings_ms = None
+        plate_missing_handled = None
+        if plate_img_path:
+            import tempfile
+            from anpr.exceptions import ModelNotFoundError
+            from anpr.model_manager import ModelManager
+            from anpr.pipeline import ANPRPipeline
+            from ui.pages.plate_recognition_page import PlateRecognitionPage
+
+            with tempfile.TemporaryDirectory() as empty_dir:
+                try:
+                    ModelManager(search_dirs=[Path(empty_dir)]).resolve_model_path("plate_detector")
+                    plate_missing_handled = False
+                except ModelNotFoundError:
+                    plate_missing_handled = True
+
+                missing_page = PlateRecognitionPage(
+                    pipeline=ANPRPipeline(model_manager=ModelManager(search_dirs=[Path(empty_dir)]))
+                )
+                plate_missing_page_verified = bool(
+                    missing_page.model_status_pill.text() == "Models Missing"
+                    and not missing_page.download_models_btn.isHidden()
+                )
+                missing_page.deleteLater()
+
+            # Verify APPLIED AI sidebar section, click navigation, and breadcrumb
+            applied_hdr = window._category_headers.get("applied_ai")
+            plate_btn = window._nav_buttons.get("plate_recognition")
+            window.navigate_to("dashboard")
+            if plate_btn is not None:
+                plate_btn.click()
+                app.processEvents()
+            plate_sidebar_verified = bool(
+                applied_hdr is not None
+                and applied_hdr.text() == "APPLIED AI"
+                and plate_btn is not None
+                and plate_btn.text().strip() == "Arabic Plate OCR"
+                and window._active_key == "plate_recognition"
+                and window._breadcrumb_label.text() == "Arabic Plate OCR"
+            )
+
+            # Verify all 7 Quick Tool Search aliases match under Applied AI and open PlateRecognitionPage
+            alias_queries = (
+                "Arabic Plate OCR",
+                "Arabic Plate Recognition",
+                "Plate Recognition",
+                "License Plate",
+                "OCR",
+                "ANPR",
+                "Plate",
+            )
+            alias_ok = True
+            for q in alias_queries:
+                window.navigate_to("dashboard")
+                matches = window._search_dialog.filter_entries(q)
+                if not any(
+                    m.tool_id == "plate_recognition"
+                    and m.title == "Arabic Plate OCR"
+                    and m.category == "Applied AI"
+                    for m in matches
+                ):
+                    alias_ok = False
+                    break
+                window._search_dialog._apply_filter(q)
+                for row in range(window._search_dialog.results_list.count()):
+                    it = window._search_dialog.results_list.item(row)
+                    if it.data(Qt.ItemDataRole.UserRole) == "plate_recognition":
+                        window._search_dialog.results_list.setCurrentRow(row)
+                        break
+                if not (window._search_dialog.activate_current() and window._active_key == "plate_recognition"):
+                    alias_ok = False
+                    break
+            plate_search_aliases_verified = alias_ok
+
+            plate_page = window.plate_recognition_page
+            p_loaded = plate_page.load_image_from_path(plate_img_path)
+            p_started = plate_page.run_recognition()
+            p_deadline = time.monotonic() + 25.0
+            while time.monotonic() < p_deadline and (plate_page.is_busy or not plate_page.has_result()):
+                app.processEvents()
+                time.sleep(0.02)
+            p_res = plate_page.current_result
+            if p_res is not None and len(p_res.plates) >= 1:
+                first_plate = p_res.plates[0]
+                plate_recognized_text = first_plate.display_arabic_text
+                plate_ocr_confidence = first_plate.ocr_confidence
+                plate_detection_confidence = first_plate.detection_confidence
+                plate_timings_ms = p_res.timings_ms
+                plate_recognition_verified = bool(
+                    p_loaded
+                    and p_started
+                    and plate_missing_handled
+                    and plate_missing_page_verified
+                    and plate_sidebar_verified
+                    and plate_search_aliases_verified
+                    and bool(first_plate.normalized_text)
+                )
+            else:
+                plate_recognition_verified = False
+
+        # Optional visual screenshot capture of the live Dashboard branding
+        screenshot_out = os.environ.get("PIXELLAB_SELF_TEST_SCREENSHOT", "")
+        screenshot_saved = None
+        if screenshot_out:
+            window.navigate_to("dashboard")
+            app.processEvents()
+            window.grab().save(screenshot_out)
+            screenshot_saved = screenshot_out
+
+        from ui.pages.dashboard_page import CATEGORIES
+
+        payload = {
+            "frozen": bool(getattr(sys, "frozen", False)),
+            "executable": sys.executable,
+            "window_title": window.windowTitle(),
+            "tool_count": len(window.tool_ids),
+            "category_count": len(CATEGORIES),
+            "window_icon_valid": not window.windowIcon().isNull(),
+            "app_icon_valid": not app.windowIcon().isNull(),
+            "dashboard_logo_valid": (
+                window.dashboard_page.brand_logo_label.pixmap() is not None
+                and not window.dashboard_page.brand_logo_label.pixmap().isNull()
+            ),
+            "screenshot_path": screenshot_saved,
+            "editor_screenshot_path": editor_shot_saved,
+            "editor_studio_verified": editor_studio_verified,
+            "plate_recognition_verified": plate_recognition_verified,
+            "plate_sidebar_verified": plate_sidebar_verified,
+            "plate_search_aliases_verified": plate_search_aliases_verified,
+            "plate_missing_page_verified": plate_missing_page_verified,
+            "plate_recognized_text": plate_recognized_text,
+            "plate_ocr_confidence": plate_ocr_confidence,
+            "plate_detection_confidence": plate_detection_confidence,
+            "plate_timings_ms": plate_timings_ms,
+            "plate_missing_handled": plate_missing_handled,
+            "loaded": loaded,
+            "loaded_shape": loaded_shape,
+            "sample_buttons_removed": sample_buttons_removed,
+            "auto_run_verified": auto_run_verified,
+            "results": results,
+            "saved_path": saved_file,
+            "reloaded_shape": list(reloaded.shape),
+            "dft_saved_path": dft_saved_file,
+            "dft_reloaded_shape": dft_reloaded_shape,
+        }
+        Path(report_path).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001
+        Path(report_path).write_text(
+            json.dumps({"error": str(exc), "executable": sys.executable}),
+            encoding="utf-8",
+        )
+    finally:
+        window.close()
+        app.quit()
+
+
+def main() -> int:
+    """Create the Qt application, apply the Optical Studio Dark theme, and run.
+
+    Purpose:
+        Desktop entry point executed when running ``python main.py`` or ``PixelLab.exe``.
+
+    Returns:
+        Qt event loop exit status code (``0`` on clean exit).
+    """
+    # Enable crisp High-DPI scaling and associate Windows taskbar with PixelLab's official icon.
+    QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
+        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+    )
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                "PixelLab.ImageProcessingToolbox.Desktop"
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    # STEP 1: Initialize the QApplication and set application identity metadata.
+    app = QApplication(sys.argv)
+    app.setApplicationName("PixelLab Studio")
+    app.setOrganizationName("PixelLab Academic Vision")
+    app_icon = load_app_icon()
+    app.setWindowIcon(app_icon)
+
+    # STEP 2: Apply the centralized Optical Studio Dark QSS theme globally.
+    app.setStyleSheet(build_stylesheet())
+
+    # STEP 3: Construct and display the main workstation window.
+    window = MainWindow()
+    window.setWindowIcon(app_icon)
+    app.setWindowIcon(app_icon)
+    window.show()
+
+    # Optional frozen verification hook (inactive during normal user launches).
+    self_test_out = os.environ.get("PIXELLAB_SELF_TEST_OUT")
+    if self_test_out:
+        QTimer.singleShot(
+            350,
+            lambda: _run_opt_in_self_test(app, window, self_test_out),
+        )
+
+    # STEP 4: Start the Qt GUI event loop until the user closes the window.
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

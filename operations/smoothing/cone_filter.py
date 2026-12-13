@@ -1,0 +1,57 @@
+# ============================================================
+# PIXELLAB OPERATION: CONE SMOOTHING FILTER
+# SEARCH TAG: PX:SMOOTHING:CONE
+# ORIGINAL SOURCE: main (6).cpp
+# PURPOSE: Smooth image with a 5x5 cone weighted kernel divided by 25.
+# ============================================================
+"""Cone 5x5 Smoothing Filter (from ``main (6).cpp``).
+
+Kernel (divided by ``25``):
+    0 0 1 0 0
+    0 2 2 2 0
+    1 2 5 2 1
+    0 2 2 2 0
+    0 0 1 0 0
+"""
+
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+from core.validation import validate_image
+
+DIVISOR: int = 25
+RAW_KERNEL: np.ndarray = np.array(
+    [
+        [0, 0, 1, 0, 0],
+        [0, 2, 2, 2, 0],
+        [1, 2, 5, 2, 1],
+        [0, 2, 2, 2, 0],
+        [0, 0, 1, 0, 0],
+    ],
+    dtype=np.float32,
+)
+KERNEL: np.ndarray = RAW_KERNEL.astype(np.float64) / float(DIVISOR)
+
+
+def apply(image: np.ndarray) -> np.ndarray:
+    """Apply the 5x5 Cone weighted smoothing filter (divisor 25).
+
+    Args:
+        image: Input 2D grayscale or 3D BGR/BGRA image array.
+
+    Expected Input Format:
+        ``uint8`` grayscale or BGR image array.
+
+    Returns:
+        Smoothed image of the same shape and dtype via ``cv2.filter2D``.
+
+    Kernel:
+        ``(1 / 25) * [[0,0,1,0,0],[0,2,2,2,0],[1,2,5,2,1],[0,2,2,2,0],[0,0,1,0,0]]``
+    """
+    # STEP 1: Validate input image array.
+    validate_image(image)
+
+    # STEP 2: Convolve image with the normalized 5x5 Cone kernel (divisor 25).
+    return cv2.filter2D(image, -1, KERNEL)

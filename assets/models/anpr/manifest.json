@@ -1,0 +1,28 @@
+{
+  "models": [
+    {
+      "name": "yolo-v9-t-384-license-plates-end2end.onnx",
+      "url": "https://github.com/ankandrew/open-image-models/releases/download/assets/yolo-v9-t-384-license-plates-end2end.onnx",
+      "sha256": "888397b96d761c89db40bc9c305838e8652660f5e282c2cadebbe8d2951a77a8",
+      "size_bytes": 7771218,
+      "license": "MIT (weights/code); training data CC BY 4.0",
+      "source": "ankandrew/open-image-models"
+    },
+    {
+      "name": "ch_PP-OCRv5_det_mobile.onnx",
+      "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/det/ch_PP-OCRv5_det_mobile.onnx",
+      "sha256": "4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae",
+      "size_bytes": 4819576,
+      "license": "Apache-2.0",
+      "source": "RapidAI/RapidOCR v3.10.0"
+    },
+    {
+      "name": "arabic_PP-OCRv5_rec_mobile.onnx",
+      "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/arabic_PP-OCRv5_rec_mobile.onnx",
+      "sha256": "c1192e632d0baa9146ae5b756a0e635e3dc63c1733737ebfd1629e87144e9295",
+      "size_bytes": 8023828,
+      "license": "Apache-2.0",
+      "source": "RapidAI/RapidOCR v3.10.0"
+    }
+  ]
+}
