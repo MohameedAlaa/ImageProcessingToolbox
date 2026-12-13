@@ -1,0 +1,29 @@
+# PyInstaller build and distribution outputs
+build/
+dist/
+*.spec.bak
+
+# Python bytecode and test caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments and local secrets
+.venv/
+venv/
+env/
+.env
+.env.*
+
+# IDE, logs, and OS metadata
+*.log
+.vscode/
+.idea/
+*.egg-info/
+Thumbs.db
+.DS_Store
