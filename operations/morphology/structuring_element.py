@@ -2,7 +2,7 @@
 # PIXELLAB OPERATION: MORPHOLOGY STRUCTURING ELEMENT & BINARY PREP
 # SEARCH TAG: PX:MORPHOLOGY:STRUCTURING_ELEMENT
 # ORIGINAL SOURCE: 02_median_dilation_erosion.cpp
-# PURPOSE: Build structuring elements (default 9x9 CV_8U ones) & threshold to binary (T=50).
+# PURPOSE: Build structuring elements (default 9x9 CV_8U ones) & threshold to binary (T=128).
 # ============================================================
 """Shared structuring-element builder and binary thresholding utilities."""
 

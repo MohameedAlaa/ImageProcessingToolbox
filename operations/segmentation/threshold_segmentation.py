@@ -8,7 +8,7 @@
 
 Academic rule:
     dst(y, x) = 255  if gray(y, x) > threshold  else  0
-    (Default threshold = 100; reference trackbar upper bound = 200.)
+    (Lab 18 default threshold = 128 across 0..255; Legacy preset = 100 across 0..200.)
 """
 
 from __future__ import annotations

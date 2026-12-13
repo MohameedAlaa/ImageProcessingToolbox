@@ -26,6 +26,10 @@ SUPPORTED_EXTENSIONS: tuple[str, ...] = (
 )
 
 
+MAX_FILE_BYTES: int = 150 * 1024 * 1024  # 150 MB safety cap against oversized inputs
+MAX_IMAGE_PIXELS: int = 100_000_000      # 100 MP decompression-bomb guard
+
+
 def load_image(path: str | Path, *, preserve_alpha: bool = False) -> np.ndarray:
     """Load an image from disk safely (supporting Unicode Windows paths).
 
@@ -41,10 +45,17 @@ def load_image(path: str | Path, *, preserve_alpha: bool = False) -> np.ndarray:
         non-ASCII Windows paths work reliably. Scales 16-bit images to ``uint8``
         and strips alpha from 4-channel BGRA images unless ``preserve_alpha=True``.
     """
-    # STEP 1: Verify the target file exists on disk.
+    # STEP 1: Verify the target file exists on disk and fits safety size limits.
     file_path = Path(path)
     if not file_path.is_file():
         raise FileNotFoundError(f"Image file not found: {file_path}")
+    file_size = file_path.stat().st_size
+    if file_size == 0:
+        raise ValueError(f"Image file is empty: {file_path}")
+    if file_size > MAX_FILE_BYTES:
+        raise ValueError(
+            f"Image file exceeds maximum allowed size ({MAX_FILE_BYTES // (1024 * 1024)} MB): {file_path}"
+        )
 
     # STEP 2: Read raw bytes and decode with OpenCV while preserving original channels.
     raw_bytes = np.fromfile(str(file_path), dtype=np.uint8)
@@ -54,6 +65,11 @@ def load_image(path: str | Path, *, preserve_alpha: bool = False) -> np.ndarray:
     decoded = cv2.imdecode(raw_bytes, cv2.IMREAD_UNCHANGED)
     if decoded is None or decoded.size == 0:
         raise ValueError(f"Unable to decode image file: {file_path}")
+    if decoded.shape[0] * decoded.shape[1] > MAX_IMAGE_PIXELS:
+        raise ValueError(
+            f"Image resolution ({decoded.shape[1]}x{decoded.shape[0]}) exceeds maximum "
+            f"allowed pixel budget ({MAX_IMAGE_PIXELS:,} px)."
+        )
 
     # STEP 3: Normalize bit depth to uint8 and optionally drop alpha channel.
     if decoded.dtype == np.uint16:

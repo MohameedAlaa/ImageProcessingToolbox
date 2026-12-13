@@ -133,7 +133,7 @@ CATEGORIES: tuple[CategorySpec, ...] = (
         key="morphology",
         title="Morphological Operations",
         icon="morphology",
-        description="Threshold to binary (T=50) and expand or shrink structures via 9×9 structuring elements.",
+        description="Threshold to binary (T=128) and expand or shrink structures via 9×9 structuring elements.",
         tools=(
             ("dilation", "Dilation (9x9 SE)"),
             ("erosion", "Erosion (9x9 SE)"),
@@ -143,7 +143,7 @@ CATEGORIES: tuple[CategorySpec, ...] = (
         key="segmentation",
         title="Segmentation",
         icon="segmentation",
-        description="Isolate edge-based LoG boundaries (5×5 kernel) and global threshold masks (T=100).",
+        description="Isolate edge-based LoG boundaries (5×5 kernel) and global threshold masks (T=128).",
         tools=(
             ("log_segmentation", "LoG Edge-Based Segmentation"),
             ("threshold_segmentation", "Threshold-Based Segmentation"),
@@ -228,8 +228,8 @@ class DashboardPage(QWidget):
         hero_left.addWidget(hero_title)
 
         intro = QLabel(
-            "Professional desktop workstation for classical image processing: "
-            "geometry, histograms, intensity mappings, spatial kernels, signed edges, and frequency-domain DFT."
+            "Professional desktop workstation for classical image processing, non-destructive editing, "
+            "and offline Arabic License Plate OCR across 9 academic categories."
         )
         intro.setObjectName("MutedText")
         intro.setWordWrap(True)

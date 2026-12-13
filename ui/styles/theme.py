@@ -370,6 +370,17 @@ def build_stylesheet() -> str:
         font-weight: 600;
     }}
 
+    QLabel#SourceBadge {{
+        background-color: {p['accent_secondary_soft']};
+        color: #C4B5FD;
+        border: 1px solid #3D2E6B;
+        border-radius: 8px;
+        padding: 1px 5px;
+        font-family: {FONT_MONO};
+        font-size: 10px;
+        font-weight: 600;
+    }}
+
     QLabel#StatusPill {{
         background-color: {p['bg_elevated']};
         color: {p['text_secondary']};

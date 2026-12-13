@@ -17,6 +17,8 @@ Default ``skew_offset = 30.0``.
 
 from __future__ import annotations
 
+import math
+
 import cv2
 import numpy as np
 
@@ -45,6 +47,10 @@ def get_default_points(
         raise ValueError(
             f"Image must be at least 2x2 for skewing, got ({rows}, {cols})."
         )
+    if isinstance(skew_offset, bool) or not isinstance(skew_offset, (int, float, np.integer, np.floating)):
+        raise TypeError(f"skew_offset must be numeric, got {type(skew_offset).__name__}.")
+    if not math.isfinite(float(skew_offset)):
+        raise ValueError(f"skew_offset must be finite, got {skew_offset}.")
 
     src_points = np.array(
         [
@@ -80,6 +86,8 @@ def build_affine_transform(src_points: np.ndarray, dst_points: np.ndarray) -> np
 
     if src.shape != (3, 2) or dst.shape != (3, 2):
         raise ValueError("src_points and dst_points must each have shape (3, 2).")
+    if not (np.all(np.isfinite(src)) and np.all(np.isfinite(dst))):
+        raise ValueError("src_points and dst_points must contain only finite coordinates.")
 
     # Build 3x3 homogeneous matrix A with rows [x, y, 1] and verify non-collinearity.
     matrix_a = np.column_stack([src, np.ones(3, dtype=np.float64)])

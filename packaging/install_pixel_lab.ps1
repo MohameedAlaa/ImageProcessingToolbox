@@ -32,7 +32,10 @@ foreach ($req in @(
     (Join-Path $DistBrandingDir "pixellab_logo.png"),
     (Join-Path $DistBrandingDir "pixellab_icon.png"),
     (Join-Path $DistBrandingDir "pixellab_icon.ico"),
-    (Join-Path $DistAnprDir "manifest.json")
+    (Join-Path $DistAnprDir "manifest.json"),
+    (Join-Path $DistAnprDir "yolo-v9-t-384-license-plates-end2end.onnx"),
+    (Join-Path $DistAnprDir "ch_PP-OCRv5_det_mobile.onnx"),
+    (Join-Path $DistAnprDir "arabic_PP-OCRv5_rec_mobile.onnx")
 )) {
     if (-not (Test-Path $req)) {
         throw "Required build artifact missing: $req. Run packaging\build_pixel_lab.ps1 first."
@@ -57,7 +60,10 @@ foreach ($req in @(
     (Join-Path $InstalledBrandingDir "pixellab_logo.png"),
     (Join-Path $InstalledBrandingDir "pixellab_icon.png"),
     (Join-Path $InstalledBrandingDir "pixellab_icon.ico"),
-    (Join-Path $InstalledAnprDir "manifest.json")
+    (Join-Path $InstalledAnprDir "manifest.json"),
+    (Join-Path $InstalledAnprDir "yolo-v9-t-384-license-plates-end2end.onnx"),
+    (Join-Path $InstalledAnprDir "ch_PP-OCRv5_det_mobile.onnx"),
+    (Join-Path $InstalledAnprDir "arabic_PP-OCRv5_rec_mobile.onnx")
 )) {
     if (-not (Test-Path $req)) {
         throw "Installation verification failed: missing $req"

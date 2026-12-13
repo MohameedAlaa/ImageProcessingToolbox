@@ -480,7 +480,9 @@ class EditorCanvas(QWidget):
                 self._init_default_crop_rect()
             assert self._crop_rect is not None
             hit = self._hit_rect_handle(pos, self._crop_rect)
-            self._drag_anchor_img = QPointF(ix_c, iy_c)
+            anchor_x = max(0, min(ix_c, max(0, self._img_w - 1)))
+            anchor_y = max(0, min(iy_c, max(0, self._img_h - 1)))
+            self._drag_anchor_img = QPointF(anchor_x, anchor_y)
             self._drag_orig_rect = self._crop_rect
             if hit == "move":
                 self._drag_kind = "crop_move"
@@ -575,15 +577,17 @@ class EditorCanvas(QWidget):
                 raw_h = max(1, abs(iy_c - ay))
                 if ratio is not None:
                     raw_h = max(1, int(round(raw_w / ratio)))
-                x0 = ax if ix_c >= ax else max(0, ax - raw_w)
-                y0 = ay if iy_c >= ay else max(0, ay - raw_h)
-                w = min(raw_w, self._img_w - x0)
-                h = min(raw_h, self._img_h - y0)
+                avail_w = (self._img_w - ax) if ix_c >= ax else max(1, ax)
+                avail_h = (self._img_h - ay) if iy_c >= ay else max(1, ay)
+                w = min(raw_w, avail_w)
+                h = min(raw_h, avail_h)
                 if ratio is not None:
                     if w / max(1.0, float(h)) > ratio:
-                        w = max(1, int(round(h * ratio)))
+                        w = max(1, min(avail_w, int(round(h * ratio))))
                     else:
-                        h = max(1, int(round(w / ratio)))
+                        h = max(1, min(avail_h, int(round(w / ratio))))
+                x0 = ax if ix_c >= ax else max(0, ax - w)
+                y0 = ay if iy_c >= ay else max(0, ay - h)
             elif self._drag_kind == "crop_move":
                 dx = ix_c - ax
                 dy = iy_c - ay
@@ -615,7 +619,11 @@ class EditorCanvas(QWidget):
                         x0 = max(0, x1 - w)
                     if "t" in corner:
                         y0 = max(0, y1 - h)
-            self._crop_rect = (x0, y0, max(1, min(w, self._img_w - x0)), max(1, min(h, self._img_h - y0)))
+            x0 = max(0, min(x0, max(0, self._img_w - 1)))
+            y0 = max(0, min(y0, max(0, self._img_h - 1)))
+            w = max(1, min(w, self._img_w - x0))
+            h = max(1, min(h, self._img_h - y0))
+            self._crop_rect = (x0, y0, w, h)
             self.crop_rect_changed.emit(*self._crop_rect)
             self.update()
             return
@@ -671,7 +679,7 @@ class EditorCanvas(QWidget):
             if self._selection.width < 2 or self._selection.height < 2:
                 self._selection = SelectionState(
                     shape="none",
-                    inverted=self._selection.inverted,
+                    inverted=False,
                     feather_radius=self._selection.feather_radius,
                 )
             self.selection_changed.emit(self._selection)
@@ -684,7 +692,6 @@ class EditorCanvas(QWidget):
         painter.fillRect(self.rect(), QColor("#0A0C10"))
 
         if self._display_pixmap is None or self._img_w <= 0:
-            self._empty_overlay.show()
             return
 
         img_rect = self._image_draw_rect()

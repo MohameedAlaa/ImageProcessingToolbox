@@ -130,7 +130,7 @@ class _MorphologyBasePage(BaseToolPage):
         )
         self.clear_no_params_notice()
 
-        # ---- Left Secondary Stage Viewer: Intermediate Binary Input (T=50) ----
+        # ---- Left Secondary Stage Viewer: Intermediate Binary Input (T=128) ----
         self.binary_stage_frame = QFrame()
         self.binary_stage_frame.setMinimumHeight(185)
         bin_layout = QHBoxLayout(self.binary_stage_frame)
@@ -139,7 +139,7 @@ class _MorphologyBasePage(BaseToolPage):
 
         self.binary_viewer = ImageViewer(
             "Binary Input (Thresholded)",
-            "Grayscale → THRESH_BINARY (T=50) passed into morphology",
+            "Grayscale → THRESH_BINARY (T=128) passed into morphology",
             show_zoom_pill=False,
             compact_header=True,
         )

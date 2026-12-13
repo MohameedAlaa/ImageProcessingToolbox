@@ -73,13 +73,21 @@ def visual_ltr_to_logical(
         else [CharacterConfidence(ch, 1.0) for ch in raw_visual]
     )
 
+    _ARABIC_BRIDGE_SEPARATORS = frozenset(" -.|/")
+
     def _is_arabic_run_char(idx: int) -> bool:
         ch = raw_visual[idx]
         if is_arabic_letter(ch):
             return True
-        if ch == " ":
-            prev_ar = idx > 0 and is_arabic_letter(raw_visual[idx - 1])
-            next_ar = idx + 1 < len(raw_visual) and is_arabic_letter(raw_visual[idx + 1])
+        if ch in _ARABIC_BRIDGE_SEPARATORS:
+            k_prev = idx - 1
+            while k_prev >= 0 and raw_visual[k_prev] in _ARABIC_BRIDGE_SEPARATORS:
+                k_prev -= 1
+            k_next = idx + 1
+            while k_next < len(raw_visual) and raw_visual[k_next] in _ARABIC_BRIDGE_SEPARATORS:
+                k_next += 1
+            prev_ar = k_prev >= 0 and is_arabic_letter(raw_visual[k_prev])
+            next_ar = k_next < len(raw_visual) and is_arabic_letter(raw_visual[k_next])
             return prev_ar and next_ar
         return False
 
@@ -164,8 +172,13 @@ class PaddleOnnxArabicOCREngine:
             return True
         if self._det_path is not None and self._rec_path is not None:
             return self._det_path.is_file() and self._rec_path.is_file()
-        st = self._model_manager.get_status()
-        return bool(st["text_detector"]["present"] and st["arabic_ocr"]["present"])
+        st = self._model_manager.get_status(verify_hash=True)
+        return bool(
+            st["text_detector"]["present"]
+            and st["text_detector"]["integrity_ok"]
+            and st["arabic_ocr"]["present"]
+            and st["arabic_ocr"]["integrity_ok"]
+        )
 
     def _ensure_sessions(self) -> None:
         if self._det_session is not None and self._rec_session is not None:

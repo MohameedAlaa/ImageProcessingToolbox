@@ -157,6 +157,7 @@ class HistogramCalculationPage(BaseToolPage):
         self.processed_viewer.set_title("Grayscale Image")
         self.bin_spin.setValue(128)
         self._update_bin_readout()
+        self.schedule_auto_run(10)
 
     def _update_bin_readout(self) -> None:
         level = self.bin_spin.value()

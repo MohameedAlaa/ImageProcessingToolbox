@@ -1,7 +1,7 @@
 # ============================================================
 # PIXELLAB GUI WIDGET: TOOL SEARCH COMMAND PALETTE
 # SEARCH TAG: PX:GUI:TOOL_SEARCH
-# PURPOSE: Fast Ctrl+K modal search across all 25 image processing operations & categories.
+# PURPOSE: Fast Ctrl+K modal search across all 33 image processing operations & workspaces.
 # ============================================================
 """Keyboard-first Tool Search modal (Ctrl+K) for PixelLab Studio."""
 
@@ -35,7 +35,7 @@ class ToolSearchEntry:
 
 
 class ToolSearchDialog(QDialog):
-    """Command-palette style quick launcher filtering all 25 Studio tools."""
+    """Command-palette style quick launcher filtering all 33 Studio tools & workspaces."""
 
     tool_selected = Signal(str)
 
@@ -94,14 +94,19 @@ class ToolSearchDialog(QDialog):
         q = query.strip().lower()
         if not q:
             return list(self._entries)
+        tokens = [tok for tok in q.split() if tok]
         scored: list[tuple[int, ToolSearchEntry]] = []
         for entry in self._entries:
             title_l = entry.title.lower()
             cat_l = entry.category.lower()
             sub_l = entry.subtitle.lower()
             kw_l = entry.keywords.lower()
+            haystack = f"{title_l} {cat_l} {sub_l} {kw_l}"
             if q in title_l or q in cat_l or q in sub_l or q in kw_l:
                 score = 0 if title_l.startswith(q) else (1 if q in title_l else 2)
+                scored.append((score, entry))
+            elif len(tokens) > 1 and all(tok in haystack for tok in tokens):
+                score = 1 if all(tok in title_l for tok in tokens) else 3
                 scored.append((score, entry))
         scored.sort(key=lambda pair: pair[0])
         return [entry for _, entry in scored]

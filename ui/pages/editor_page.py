@@ -1606,6 +1606,14 @@ class EditorStudioPage(QWidget):
             not busy and self.document.has_image() and not get_editor_operation(self._current_tool_id).is_analysis_only
         )
 
+    def shutdown(self, timeout_ms: int = 3000) -> None:
+        """Stop Editor Studio timers, invalidate pending jobs, and wait for background workers."""
+        self._adj_timer.stop()
+        self._dft_slider_timer.stop()
+        self._active_job_token += 1
+        self._set_processing_state(False)
+        QThreadPool.globalInstance().waitForDone(timeout_ms)
+
     def wait_for_pending_jobs(self, timeout_ms: int = 5000) -> bool:
         """Block cleanly until background worker pool finishes; helper for deterministic QA tests."""
         ok = QThreadPool.globalInstance().waitForDone(timeout_ms)
@@ -1636,6 +1644,7 @@ class EditorStudioPage(QWidget):
         self._adj_timer.stop()
         self._dft_slider_timer.stop()
         self._active_job_token += 1
+        self._set_processing_state(False)
         self.clear_error()
         self.document.load_image(image, source_path=source_label)
         self._dft_cache = DFTCacheSlot()
@@ -1714,7 +1723,10 @@ class EditorStudioPage(QWidget):
     def undo(self) -> bool:
         """Undo last committed edit and refresh view."""
         self._adj_timer.stop()
+        self._dft_slider_timer.stop()
         self._active_job_token += 1
+        self._set_processing_state(False)
+        had_preview = self.document.has_preview()
         ok = self.document.undo()
         if ok:
             self._invalidate_dft_cache()
@@ -1724,12 +1736,18 @@ class EditorStudioPage(QWidget):
             self._update_op_metadata_and_bounds()
             self.document_changed.emit()
             self.status_message.emit(f"Undo -> {self.document.current_label}")
+        elif had_preview:
+            self._refresh_canvas(reset_view=False)
+            self._sync_ui_state()
         return ok
 
     def redo(self) -> bool:
         """Redo next edit and refresh view."""
         self._adj_timer.stop()
+        self._dft_slider_timer.stop()
         self._active_job_token += 1
+        self._set_processing_state(False)
+        had_preview = self.document.has_preview()
         ok = self.document.redo()
         if ok:
             self._invalidate_dft_cache()
@@ -1739,12 +1757,18 @@ class EditorStudioPage(QWidget):
             self._update_op_metadata_and_bounds()
             self.document_changed.emit()
             self.status_message.emit(f"Redo -> {self.document.current_label}")
+        elif had_preview:
+            self._refresh_canvas(reset_view=False)
+            self._sync_ui_state()
         return ok
 
     def jump_to_history(self, index: int) -> bool:
         """Jump directly to a specific history entry index without discarding Redo states."""
         self._adj_timer.stop()
+        self._dft_slider_timer.stop()
         self._active_job_token += 1
+        self._set_processing_state(False)
+        had_preview = self.document.has_preview()
         ok = self.document.jump_to_history(index)
         if ok:
             self._invalidate_dft_cache()
@@ -1754,6 +1778,9 @@ class EditorStudioPage(QWidget):
             self._update_op_metadata_and_bounds()
             self.document_changed.emit()
             self.status_message.emit(f"History -> {self.document.current_label}")
+        elif had_preview:
+            self._refresh_canvas(reset_view=False)
+            self._sync_ui_state()
         return ok
 
     def _on_history_item_clicked(self, item: QListWidgetItem) -> None:
@@ -1764,10 +1791,14 @@ class EditorStudioPage(QWidget):
     def reset_all(self) -> bool:
         """Restore working image back to original uploaded buffer (preserving Undo history)."""
         self._adj_timer.stop()
+        self._dft_slider_timer.stop()
         self._active_job_token += 1
+        self._set_processing_state(False)
         self.clear_error()
         self.reset_adjustment_sliders(trigger_preview=False)
         self._sync_free_rotate_controls(0.0)
+        had_preview = self.document.has_preview()
+        had_selection = self.document.selection.is_active
         ok = self.document.reset_all()
         if ok:
             self._invalidate_dft_cache()
@@ -1777,7 +1808,7 @@ class EditorStudioPage(QWidget):
             self._update_op_metadata_and_bounds()
             self.document_changed.emit()
             self.status_message.emit("Reset working image back to original.")
-        elif self.document.cancel_preview():
+        elif had_preview or had_selection:
             self._refresh_canvas(reset_view=False)
             self._sync_ui_state()
             self.status_message.emit("Discarded preview; back at original state.")
@@ -1785,6 +1816,10 @@ class EditorStudioPage(QWidget):
 
     def apply_preview(self) -> bool:
         """Commit currently displayed preview onto EditorDocument history."""
+        self._adj_timer.stop()
+        self._dft_slider_timer.stop()
+        self._active_job_token += 1
+        self._set_processing_state(False)
         if not self.document.has_preview():
             return False
         lbl = self.document.preview_label
@@ -1891,6 +1926,10 @@ class EditorStudioPage(QWidget):
 
     def apply_crop(self) -> bool:
         """Apply active crop rectangle cleanly to working image and record Undo step."""
+        self._adj_timer.stop()
+        self._dft_slider_timer.stop()
+        self._active_job_token += 1
+        self._set_processing_state(False)
         working = self.document.get_working_image()
         if working is None:
             return False
@@ -1920,6 +1959,10 @@ class EditorStudioPage(QWidget):
         return True
 
     def _apply_quick_transform(self, kind: str) -> None:
+        self._adj_timer.stop()
+        self._dft_slider_timer.stop()
+        self._active_job_token += 1
+        self._set_processing_state(False)
         working = self.document.get_working_image()
         if working is None:
             return
@@ -1931,7 +1974,11 @@ class EditorStudioPage(QWidget):
             "flip_v": (basic_edits.flip_vertical, "Flip Vertical"),
         }
         fn, label = mapping[kind]
-        transformed = fn(working)
+        try:
+            transformed = fn(working)
+        except Exception as exc:  # noqa: BLE001
+            self.show_error(str(exc))
+            return
         self.document.commit_image(transformed, label=label)
         self._invalidate_dft_cache()
         self._sync_resize_spinboxes_from_doc()
@@ -1969,17 +2016,29 @@ class EditorStudioPage(QWidget):
         if working is None:
             return
         angle = self.free_angle_spin.value()
-        out = basic_edits.rotate_free(working, angle_deg=angle, expand=self.expand_rotate_chk.isChecked())
+        try:
+            out = basic_edits.rotate_free(working, angle_deg=angle, expand=self.expand_rotate_chk.isChecked())
+        except Exception as exc:  # noqa: BLE001
+            self.show_error(str(exc))
+            return
         self.document.set_preview(out, label=f"Rotate {angle:.1f}°")
         self._refresh_canvas(reset_view=False)
         self._sync_ui_state()
 
     def _apply_free_rotate(self) -> None:
+        self._adj_timer.stop()
+        self._dft_slider_timer.stop()
+        self._active_job_token += 1
+        self._set_processing_state(False)
         working = self.document.get_working_image()
         if working is None:
             return
         angle = self.free_angle_spin.value()
-        out = basic_edits.rotate_free(working, angle_deg=angle, expand=self.expand_rotate_chk.isChecked())
+        try:
+            out = basic_edits.rotate_free(working, angle_deg=angle, expand=self.expand_rotate_chk.isChecked())
+        except Exception as exc:  # noqa: BLE001
+            self.show_error(str(exc))
+            return
         self.document.commit_image(out, label=f"Rotate {angle:.1f}°")
         self._invalidate_dft_cache()
         self._sync_free_rotate_controls(0.0)
@@ -2025,13 +2084,21 @@ class EditorStudioPage(QWidget):
 
     def apply_resize(self) -> bool:
         """Apply Resize transformation directly onto EditorDocument."""
+        self._adj_timer.stop()
+        self._dft_slider_timer.stop()
+        self._active_job_token += 1
+        self._set_processing_state(False)
         working = self.document.get_working_image()
         if working is None:
             return False
         w = self.resize_w_spin.value()
         h = self.resize_h_spin.value()
         interp = str(self.resize_interp_combo.currentData())
-        out = basic_edits.resize_image(working, width=w, height=h, interpolation=interp)
+        try:
+            out = basic_edits.resize_image(working, width=w, height=h, interpolation=interp)
+        except Exception as exc:  # noqa: BLE001
+            self.show_error(str(exc))
+            return False
         self.document.commit_image(out, label=f"Resize {w}×{h}")
         self._invalidate_dft_cache()
         self._refresh_canvas(reset_view=False)
@@ -2106,7 +2173,11 @@ class EditorStudioPage(QWidget):
             self._refresh_canvas(reset_view=False)
             self._sync_ui_state()
             return
-        out = basic_edits.apply_adjustments(working, params, selection=self.document.selection)
+        try:
+            out = basic_edits.apply_adjustments(working, params, selection=self.document.selection)
+        except Exception as exc:  # noqa: BLE001
+            self.show_error(str(exc))
+            return
         self.document.set_preview(out, label="Light & Color Adjustments")
         self._refresh_canvas(reset_view=False)
         self._sync_ui_state()
@@ -2150,13 +2221,24 @@ class EditorStudioPage(QWidget):
 
     def apply_adjustments(self) -> bool:
         """Commit current adjustment parameters onto EditorDocument history."""
+        self._adj_timer.stop()
+        self._dft_slider_timer.stop()
+        self._active_job_token += 1
+        self._set_processing_state(False)
         working = self.document.get_working_image()
         if working is None:
             return False
         params = self.current_adjustments()
-        if params.is_identity() and not self.document.has_preview():
+        if params.is_identity():
+            if self.document.cancel_preview():
+                self._refresh_canvas(reset_view=False)
+                self._sync_ui_state()
             return False
-        out = basic_edits.apply_adjustments(working, params, selection=self.document.selection)
+        try:
+            out = basic_edits.apply_adjustments(working, params, selection=self.document.selection)
+        except Exception as exc:  # noqa: BLE001
+            self.show_error(str(exc))
+            return False
         self.document.commit_image(out, label="Light & Color Adjustments")
         self._invalidate_dft_cache()
         self.reset_adjustment_sliders(trigger_preview=False)
@@ -2176,7 +2258,10 @@ class EditorStudioPage(QWidget):
     def _on_canvas_selection_changed(self, sel: SelectionState) -> None:
         clamped = self.document.set_selection(sel)
         self.canvas.set_selection(clamped)
-        self._sync_ui_state()
+        if not self.current_adjustments().is_identity():
+            self._run_adjustment_preview()
+        else:
+            self._sync_ui_state()
 
     def _on_feather_changed(self, radius: int) -> None:
         cur = self.document.selection
@@ -2191,20 +2276,29 @@ class EditorStudioPage(QWidget):
         )
         clamped = self.document.set_selection(updated)
         self.canvas.set_selection(clamped)
-        self._sync_ui_state()
+        if not self.current_adjustments().is_identity():
+            self._run_adjustment_preview()
+        else:
+            self._sync_ui_state()
 
     def invert_selection(self) -> None:
         """Invert active selection mask cleanly."""
         sel = self.document.invert_selection()
         self.canvas.set_selection(sel)
-        self._sync_ui_state()
+        if not self.current_adjustments().is_identity():
+            self._run_adjustment_preview()
+        else:
+            self._sync_ui_state()
 
     def clear_selection(self) -> None:
         """Remove active selection and revert scope to Entire Image."""
         self.document.clear_selection()
         self.canvas.set_selection(self.document.selection)
         self.scope_full_radio.setChecked(True)
-        self._sync_ui_state()
+        if not self.current_adjustments().is_identity():
+            self._run_adjustment_preview()
+        else:
+            self._sync_ui_state()
 
     def _jump_to_selection_ops(self) -> None:
         self.inspector_tabs.setCurrentIndex(2)
@@ -2589,6 +2683,7 @@ class EditorStudioPage(QWidget):
         )
         sel = self.document.selection if use_selection else None
         self._active_job_token += 1
+        self._set_processing_state(False)
         self.clear_error()
         try:
             with self._dft_lock:
@@ -2647,7 +2742,7 @@ class EditorStudioPage(QWidget):
         res: Any,
         error_msg: str,
     ) -> None:
-        self._pending_tasks = [t for t in self._pending_tasks if t._token > token]
+        self._pending_tasks = [t for t in self._pending_tasks if t._token != token]
         if token != self._active_job_token:
             return
         self._set_processing_state(False)

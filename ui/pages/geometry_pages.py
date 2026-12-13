@@ -516,6 +516,12 @@ class ScalingPage(BaseToolPage):
                 self._prediction_label.setText(
                     "Academic Mode: Top-left half crop + fixed 2× INTER_NEAREST (load an image to preview size)."
                 )
+            elif mode == scaling.MODE_ROI_ZOOM:
+                self._prediction_label.setText(
+                    f"ROI Zoom Mode: Top-left (cols/{self.roi_div_x_spin.value():.2f}, "
+                    f"rows/{self.roi_div_y_spin.value():.2f}) × ({fx:.2f} X, {fy:.2f} Y) "
+                    "INTER_NEAREST (load an image to preview size)."
+                )
             else:
                 self._prediction_label.setText(
                     f"Custom Mode: Full image × ({fx:.2f} X, {fy:.2f} Y) INTER_NEAREST (load an image to preview size)."
@@ -640,6 +646,12 @@ class SkewingPage(BaseToolPage):
         self.controls_layout.addStretch(1)
         self._update_matrix()
 
+    def has_valid_parameters(self) -> bool:
+        img = self._image_state.get_image()
+        if img is not None and (img.shape[0] < 2 or img.shape[1] < 2):
+            return False
+        return True
+
     def get_parameters_signature(self) -> tuple[object, ...]:
         return (round(self.offset_spin.value(), 4),)
 
@@ -647,14 +659,23 @@ class SkewingPage(BaseToolPage):
         offset = self.offset_spin.value()
         img = self._image_state.get_image()
         rows, cols = img.shape[:2] if img is not None else (200, 200)
-        src_pts, dst_pts = skewing.get_default_points(rows, cols, skew_offset=offset)
-        matrix = skewing.build_affine_transform(src_pts, dst_pts)
+        self.academic_panel.set_parameters(f"Skew X Offset = {offset:.1f} px")
+        if rows < 2 or cols < 2:
+            self._points_label.setText(
+                f"Image must be at least 2×2 for 3-point affine skewing (loaded {cols}×{rows})."
+            )
+            return
+        try:
+            src_pts, dst_pts = skewing.get_default_points(rows, cols, skew_offset=offset)
+            matrix = skewing.build_affine_transform(src_pts, dst_pts)
+        except Exception as exc:  # noqa: BLE001
+            self._points_label.setText(f"Affine matrix unavailable: {exc}")
+            return
         self.matrix_view.set_matrix(matrix)
         self._points_label.setText(
             f"P0: (0, 0) → (0, 0)   |   P1: ({cols - 1}, 0) → ({cols - 1}, 0)   |   "
             f"P2: ({offset:.0f}, {rows - 1}) → (0, {rows - 1})"
         )
-        self.academic_panel.set_parameters(f"Skew X Offset = {offset:.1f} px")
 
     def _on_offset_changed(self) -> None:
         self._update_matrix()

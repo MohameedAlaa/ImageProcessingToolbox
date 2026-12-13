@@ -18,7 +18,7 @@ class ImageState(QObject):
     """Stores the active image, source copy, revision token, and shared Auto Run state.
 
     Purpose:
-        Central single source of truth shared across Dashboard and all 25 tool pages.
+        Central single source of truth shared across Dashboard and all 33 tool pages.
         Defensive ``.copy()`` calls on ``set_image`` and ``get_image`` guarantee no
         algorithm or widget can ever mutate the original image buffer. Supports
         switching non-destructively between RGB and Grayscale views for loaded images.

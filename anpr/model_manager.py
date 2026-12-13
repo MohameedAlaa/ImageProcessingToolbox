@@ -13,9 +13,10 @@ import hashlib
 import logging
 import os
 from pathlib import Path
-import shutil
 import sys
 import tempfile
+import threading
+import urllib.error
 import urllib.request
 
 from anpr.exceptions import ModelIntegrityError, ModelNotFoundError
@@ -80,8 +81,20 @@ VERIFIED_MODELS: dict[str, ModelSpec] = {
 }
 
 
+_HASH_CACHE: dict[tuple[str, int, int], str] = {}
+_HASH_CACHE_LOCK = threading.Lock()
+
+
 def compute_sha256(file_path: Path, chunk_size: int = 1024 * 1024) -> str:
-    """Compute lowercase hexadecimal SHA-256 digest of ``file_path``."""
+    """Compute lowercase hexadecimal SHA-256 digest of ``file_path`` (cached by stat)."""
+    resolved = str(file_path.resolve())
+    st = file_path.stat()
+    cache_key = (resolved, st.st_mtime_ns, st.st_size)
+    with _HASH_CACHE_LOCK:
+        cached = _HASH_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
     digest = hashlib.sha256()
     with file_path.open("rb") as fh:
         while True:
@@ -89,7 +102,21 @@ def compute_sha256(file_path: Path, chunk_size: int = 1024 * 1024) -> str:
             if not chunk:
                 break
             digest.update(chunk)
-    return digest.hexdigest()
+    hex_digest = digest.hexdigest()
+    with _HASH_CACHE_LOCK:
+        _HASH_CACHE[cache_key] = hex_digest
+    return hex_digest
+
+
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject HTTP/FTP redirects during verified model downloads."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        if not str(newurl).lower().startswith("https://"):
+            raise ModelIntegrityError(
+                f"Blocked insecure non-HTTPS redirect during model download: {newurl}"
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def verify_model_integrity(file_path: Path, expected_sha256: str) -> None:
@@ -221,10 +248,11 @@ class ModelManager:
         target_dir: Path | None = None,
         progress_callback: Callable[[str, int, int], None] | None = None,
         timeout_sec: float = 60.0,
+        cancel_event: threading.Event | None = None,
     ) -> dict[str, Path]:
         """Download any missing verified ONNX models ONLY when explicit user consent is given.
 
-        Verifies SHA-256 on a temporary file before atomically moving it into ``target_dir``.
+        Verifies SHA-256 on a temporary file before atomically replacing into ``target_dir``.
         """
         if not consent:
             raise PermissionError(
@@ -233,14 +261,22 @@ class ModelManager:
 
         dest_dir = target_dir or default_writable_model_dir()
         dest_dir.mkdir(parents=True, exist_ok=True)
+        if all(d.resolve() != dest_dir.resolve() for d in self._search_dirs):
+            self._search_dirs.insert(0, dest_dir)
         resolved_paths: dict[str, Path] = {}
+        opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler)
 
         for key, spec in VERIFIED_MODELS.items():
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError("Model download cancelled.")
             try:
                 resolved_paths[key] = self.resolve_model_path(key, verify_hash=True)
                 continue
             except (ModelNotFoundError, ModelIntegrityError):
                 pass
+
+            if not spec.url.lower().startswith("https://"):
+                raise ModelIntegrityError(f"Refusing non-HTTPS model URL for {spec.filename}.")
 
             dest_file = dest_dir / spec.filename
             logger.info("Downloading verified model %s from %s", spec.filename, spec.source)
@@ -248,22 +284,34 @@ class ModelManager:
             tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{spec.filename}.", dir=str(dest_dir))
             os.close(tmp_fd)
             tmp_path = Path(tmp_name)
+            max_bytes = (
+                max(spec.size_bytes * 2, spec.size_bytes + 1_048_576)
+                if spec.size_bytes > 0
+                else 128 * 1024 * 1024
+            )
             try:
-                with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                with opener.open(req, timeout=timeout_sec) as resp:
                     total = int(resp.headers.get("Content-Length") or spec.size_bytes or 0)
                     downloaded = 0
                     with tmp_path.open("wb") as out:
                         while True:
+                            if cancel_event is not None and cancel_event.is_set():
+                                raise InterruptedError("Model download cancelled.")
                             chunk = resp.read(65536)
                             if not chunk:
                                 break
-                            out.write(chunk)
                             downloaded += len(chunk)
+                            if downloaded > max_bytes:
+                                raise ModelIntegrityError(
+                                    f"Download size for {spec.filename} exceeded maximum allowed limit "
+                                    f"({max_bytes} bytes)."
+                                )
+                            out.write(chunk)
                             if progress_callback is not None:
                                 progress_callback(spec.filename, downloaded, total)
 
                 verify_model_integrity(tmp_path, spec.sha256)
-                shutil.move(str(tmp_path), str(dest_file))
+                os.replace(str(tmp_path), str(dest_file))
                 resolved_paths[key] = dest_file
             except Exception:
                 if tmp_path.exists():

@@ -42,6 +42,8 @@ def compute_response(image: np.ndarray) -> np.ndarray:
         2D ``np.float32`` signed vertical-gradient map (detects horizontal edges).
     """
     gray = ensure_grayscale(image)
+    if gray.dtype == np.float64:
+        gray = gray.astype(np.float32)
     return cv2.filter2D(gray, cv2.CV_32F, KERNEL)
 
 

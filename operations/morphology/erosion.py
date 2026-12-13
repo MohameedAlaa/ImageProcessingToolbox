@@ -2,7 +2,7 @@
 # PIXELLAB OPERATION: MORPHOLOGICAL EROSION
 # SEARCH TAG: PX:MORPHOLOGY:EROSION
 # ORIGINAL SOURCE: 02_median_dilation_erosion.cpp (src2.jpg)
-# PURPOSE: Convert to binary (THRESH_BINARY, T=50) and shrink foreground via 9x9 SE erosion.
+# PURPOSE: Convert to binary (THRESH_BINARY, T=128) and shrink foreground via 9x9 SE erosion.
 # ============================================================
 """Morphological Erosion operation (from ``02_median_dilation_erosion.cpp``).
 
@@ -44,7 +44,7 @@ def apply_detailed(
     active_mode = validate_morphology_mode(mode)
     se = build_structuring_element(kernel_width, kernel_height, shape)
 
-    # STEP 2: Academic binary pipeline thresholds grayscale at T (default 50) first.
+    # STEP 2: Academic binary pipeline thresholds grayscale at T (default 128) first.
     if active_mode == MODE_BINARY:
         gray_u8, binary = prepare_binary_input(image, threshold=threshold)
         eroded = cv2.erode(binary, se)

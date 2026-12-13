@@ -119,10 +119,15 @@ class _ANPRRecognitionTask(QRunnable):
 class _ModelDownloadTask(QRunnable):
     """Background worker for user-authorized verified ONNX model installation."""
 
-    def __init__(self, pipeline: ANPRPipeline) -> None:
+    def __init__(
+        self,
+        pipeline: ANPRPipeline,
+        cancel_event: threading.Event | None = None,
+    ) -> None:
         super().__init__()
         self.signals = _ANPRWorkerSignals()
         self._pipeline = pipeline
+        self._cancel_event = cancel_event
 
     def run(self) -> None:
         try:
@@ -131,6 +136,7 @@ class _ModelDownloadTask(QRunnable):
                 progress_callback=lambda fn, dl, tot: self.signals.download_progress.emit(
                     fn, dl, tot
                 ),
+                cancel_event=self._cancel_event,
             )
             self.signals.download_finished.emit(
                 True, "Verified ONNX models downloaded and SHA-256 verified."
@@ -162,6 +168,8 @@ class PlateRecognitionPage(QWidget):
         self._selected_plate_idx: int = 0
         self._request_token: int = 0
         self._active_cancel: threading.Event | None = None
+        self._download_cancel: threading.Event | None = None
+        self._pending_tasks: list[QRunnable] = []
         self._busy: bool = False
         self._updating_edit_field: bool = False
 
@@ -648,7 +656,14 @@ class PlateRecognitionPage(QWidget):
             )
             self.download_models_btn.setVisible(False)
         else:
-            self.model_status_pill.setText("Models Missing")
+            st = self._pipeline.model_manager.get_status(verify_hash=True)
+            any_corrupted = any(
+                bool(item["present"]) and not bool(item["integrity_ok"])
+                for item in st.values()
+            )
+            self.model_status_pill.setText(
+                "Model Integrity Error" if any_corrupted else "Models Missing"
+            )
             self.model_status_pill.setStyleSheet(
                 f"color: {PALETTE['accent_amber']}; border-color: #7C5318; background-color: #271E0F;"
             )
@@ -692,7 +707,26 @@ class PlateRecognitionPage(QWidget):
         self._set_loaded_image(validated, meta)
         return True
 
+    def shutdown(self, timeout_ms: int = 3000) -> None:
+        """Cancel active ANPR inference/downloads and wait for background workers."""
+        if self._active_cancel is not None:
+            self._active_cancel.set()
+        if self._download_cancel is not None:
+            self._download_cancel.set()
+        self._request_token += 1
+        self._busy = False
+        self._thread_pool.waitForDone(timeout_ms)
+
+    def _invalidate_pending_recognition(self) -> None:
+        if self._active_cancel is not None:
+            self._active_cancel.set()
+        self._request_token += 1
+        self._busy = False
+        self.progress_bar.setVisible(False)
+        self.cancel_btn.setVisible(False)
+
     def _set_loaded_image(self, image: np.ndarray, meta: ImageMetadata) -> None:
+        self._invalidate_pending_recognition()
         self._source_image = image
         self._image_meta = meta
         self._pipeline_result = None
@@ -783,11 +817,14 @@ class PlateRecognitionPage(QWidget):
             lock=self._inference_lock,
         )
         task.signals.finished.connect(self._on_worker_finished)
+        self._pending_tasks.append(task)
         self._thread_pool.start(task)
+        return
 
     def cancel_recognition(self) -> None:
         if self._active_cancel is not None:
             self._active_cancel.set()
+        self._request_token += 1
         self._busy = False
         self.progress_bar.setVisible(False)
         self.cancel_btn.setVisible(False)
@@ -795,6 +832,11 @@ class PlateRecognitionPage(QWidget):
         self._show_banner("Recognition cancelled.", kind="info")
 
     def _on_worker_finished(self, token: int, result_obj: object, error_msg: str) -> None:
+        self._pending_tasks = [
+            t
+            for t in self._pending_tasks
+            if not (isinstance(t, _ANPRRecognitionTask) and t._token == token)
+        ]
         if token != self._request_token:
             return
         self._busy = False
@@ -850,9 +892,11 @@ class PlateRecognitionPage(QWidget):
         self._sync_control_states()
         self._show_banner("Downloading verified ONNX models…", kind="info")
 
-        task = _ModelDownloadTask(self._pipeline)
+        self._download_cancel = threading.Event()
+        task = _ModelDownloadTask(self._pipeline, cancel_event=self._download_cancel)
         task.signals.download_progress.connect(self._on_download_progress)
         task.signals.download_finished.connect(self._on_download_finished)
+        self._pending_tasks.append(task)
         self._thread_pool.start(task)
 
     def _on_download_progress(self, filename: str, downloaded: int, total: int) -> None:
@@ -861,6 +905,10 @@ class PlateRecognitionPage(QWidget):
             self.status_message.emit(f"Downloading {filename}: {pct}%")
 
     def _on_download_finished(self, ok: bool, message: str) -> None:
+        self._pending_tasks = [
+            t for t in self._pending_tasks if not isinstance(t, _ModelDownloadTask)
+        ]
+        self._download_cancel = None
         self._busy = False
         self.progress_bar.setVisible(False)
         self._refresh_model_status()
@@ -1024,7 +1072,26 @@ class PlateRecognitionPage(QWidget):
         original_auto = plate.display_arabic_text or plate.normalized_text
         plate.edited_text = text if text != original_auto else None
         self.arabic_result_label.setText(plate.effective_text or "—")
+        self._sync_active_plate_list_item(plate)
         self._update_edit_diff_label(plate)
+
+    def _sync_active_plate_list_item(self, plate: PlateRecognitionResult) -> None:
+        row = self._selected_plate_idx
+        item = self.plates_list.item(row)
+        if item is None:
+            return
+        det_s = (
+            f"{plate.detection_confidence * 100:.0f}%"
+            if plate.detection_confidence is not None
+            else plate.detection_source
+        )
+        ocr_s = (
+            f"{plate.ocr_confidence * 100:.0f}%"
+            if plate.ocr_confidence is not None
+            else "N/A"
+        )
+        txt = plate.effective_text or "(empty)"
+        item.setText(f"#{row + 1} · {txt}  [Det: {det_s}, OCR: {ocr_s}]")
 
     def _update_edit_diff_label(self, plate: PlateRecognitionResult) -> None:
         original_auto = plate.display_arabic_text or plate.normalized_text
@@ -1057,6 +1124,7 @@ class PlateRecognitionPage(QWidget):
 
     def reset_recognition(self) -> None:
         """Clear recognition results and manual ROI while preserving or clearing workspace cleanly."""
+        self._invalidate_pending_recognition()
         self._pipeline_result = None
         self._selected_plate_idx = 0
         self.manual_select_btn.setChecked(False)
@@ -1103,7 +1171,14 @@ class PlateRecognitionPage(QWidget):
         )
         if not out_path:
             return None
-        return self.export_results_to_path(out_path)
+        try:
+            saved = self.export_results_to_path(out_path)
+        except Exception as exc:  # noqa: BLE001
+            self._show_banner(f"Export failed: {exc}", kind="error")
+            QMessageBox.warning(self, "Export Failed", str(exc))
+            return None
+        self.status_message.emit(f"Exported recognition results to {saved.name}")
+        return saved
 
     def export_results_to_path(self, path: str | Path) -> Path:
         if self._pipeline_result is None:

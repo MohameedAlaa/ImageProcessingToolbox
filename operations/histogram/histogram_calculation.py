@@ -14,7 +14,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import cv2
 import numpy as np
 
 from core.validation import ensure_grayscale
@@ -80,11 +79,12 @@ def apply(image: np.ndarray) -> dict[str, Any]:
     Formula:
         ``hist[g] = count of pixels (r, c) where gray[r, c] == g`` for ``g in 0..255``.
     """
-    # STEP 1: Validate input and convert to single-channel grayscale.
+    # STEP 1: Validate input and convert to single-channel 8-bit grayscale.
     gray = ensure_grayscale(image)
+    gray_u8 = gray if gray.dtype == np.uint8 else np.clip(np.rint(gray), 0, 255).astype(np.uint8)
 
     # STEP 2: Count frequency of every intensity level 0..255 using np.bincount.
-    counts = np.bincount(gray.ravel(), minlength=256).astype(np.int64)
+    counts = np.bincount(gray_u8.ravel(), minlength=256).astype(np.int64)
 
     # STEP 3: Build a dictionary of non-zero intensity counts for quick inspection.
     non_zero_counts = {
@@ -95,8 +95,8 @@ def apply(image: np.ndarray) -> dict[str, Any]:
 
     # STEP 4: Return grayscale image, 256-bin histogram, total pixels, and non-zero map.
     return {
-        "gray_image": gray,
+        "gray_image": gray_u8,
         "histogram": counts,
-        "total_pixels": int(gray.size),
+        "total_pixels": int(gray_u8.size),
         "non_zero_counts": non_zero_counts,
     }

@@ -15,7 +15,7 @@ import sys
 import cv2
 import numpy as np
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QFontMetrics, QIcon, QKeySequence, QShortcut
+from PySide6.QtGui import QCloseEvent, QDragEnterEvent, QDropEvent, QFontMetrics, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
@@ -164,12 +164,12 @@ _TOOL_KEYWORDS: dict[str, str] = {
     "dilation": "morphology dilate structuring element 9x9 binary threshold expand gap",
     "erosion": "morphology erode structuring element 9x9 binary threshold shrink speck",
     "log_segmentation": "segmentation log laplacian gaussian 5x5 kernel edge response norm_minmax",
-    "threshold_segmentation": "segmentation threshold binary mask strict greater 100 foreground background",
+    "threshold_segmentation": "segmentation threshold binary mask strict greater 128 100 foreground background",
 }
 
 
 class MainWindow(QMainWindow):
-    """Primary desktop workstation hosting the Header, Sidebar, Dashboard, and 30 tool pages."""
+    """Primary desktop workstation hosting the Header, Sidebar, Dashboard, and 33 tool pages."""
 
     EXPANDED_SIDEBAR_WIDTH = 248
     COLLAPSED_SIDEBAR_WIDTH = 58
@@ -211,7 +211,7 @@ class MainWindow(QMainWindow):
         body_row.addWidget(self.stack, stretch=1)
         shell.addLayout(body_row, stretch=1)
 
-        # STAGE 3: Instantiate Dashboard + all 25 tool pages, search palette, and global shortcuts.
+        # STAGE 3: Instantiate Dashboard + all 33 tool pages, search palette, and global shortcuts.
         self._register_pages()
         self._search_dialog = self._build_search_dialog()
         self._register_shortcuts()
@@ -271,7 +271,7 @@ class MainWindow(QMainWindow):
         self.search_trigger_btn.setProperty("variant", "search_trigger")
         self.search_trigger_btn.setIcon(make_icon("search", PALETTE["text_secondary"], 14))
         self.search_trigger_btn.setMinimumWidth(130)
-        self.search_trigger_btn.setToolTip("Quickly search all 30 image processing tools (Ctrl+K)")
+        self.search_trigger_btn.setToolTip("Quickly search all 33 image processing tools (Ctrl+K)")
         self.search_trigger_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.search_trigger_btn.clicked.connect(self.open_tool_search)
         layout.addWidget(self.search_trigger_btn)
@@ -449,8 +449,12 @@ class MainWindow(QMainWindow):
             return
         q = query.strip().lower()
         self._nav_buttons["dashboard"].setVisible(True)
+        q_tokens = [tok for tok in q.split() if tok]
+        editor_haystack = "editor studio interactive crop rotate flip resize selection adjustments undo redo"
         self._nav_buttons["editor_studio"].setVisible(
-            not q or any(tok in ("editor studio interactive crop selection") for tok in [q]) or q in "editor studio"
+            not q
+            or q in editor_haystack
+            or (bool(q_tokens) and all(tok in editor_haystack for tok in q_tokens))
         )
         for cat in CATEGORIES:
             any_visible = False
@@ -601,7 +605,7 @@ class MainWindow(QMainWindow):
         return dlg
 
     def open_tool_search(self) -> None:
-        """Open the Ctrl+K command palette to jump to any of the 30 operations."""
+        """Open the Ctrl+K command palette to jump to any of the 33 operations."""
         self._search_dialog.open_and_focus()
 
     def open_about_dialog(self) -> None:
@@ -634,7 +638,7 @@ class MainWindow(QMainWindow):
         title.setObjectName("PageTitle")
         sub = QLabel(
             "Academic Image Processing Workstation\n"
-            "30 Classical OpenCV & NumPy Modules across 9 Categories"
+            "33 Classical OpenCV & NumPy Modules across 9 Categories"
         )
         sub.setObjectName("MutedText")
         sub.setWordWrap(True)
@@ -778,7 +782,7 @@ class MainWindow(QMainWindow):
 
     @property
     def tool_ids(self) -> tuple[str, ...]:
-        """All 30 registered tool identifiers."""
+        """All 33 registered tool identifiers."""
         return tuple(self._tool_pages.keys())
 
     def _run_active_tool(self) -> None:
@@ -904,7 +908,8 @@ class MainWindow(QMainWindow):
         if self._active_key != "editor_studio":
             self._refresh_header_status_pill()
         if image is None:
-            self.statusBar().showMessage("Workspace cleared.")
+            if self._active_key not in ("editor_studio", "plate_recognition"):
+                self.statusBar().showMessage("Workspace cleared.")
             self._sync_header_actions()
             return
 
@@ -912,5 +917,17 @@ class MainWindow(QMainWindow):
         channels = 1 if image.ndim == 2 else image.shape[2]  # type: ignore[union-attr]
         mode = "GRAY" if channels == 1 else ("RGBA" if channels == 4 else "RGB")
         full_name = Path(path).name if path else "In-Memory"
-        self.statusBar().showMessage(f"Loaded {full_name} ({cols}×{rows}, {mode}, {channels} ch)")
+        if self._active_key not in ("editor_studio", "plate_recognition"):
+            self.statusBar().showMessage(f"Loaded {full_name} ({cols}×{rows}, {mode}, {channels} ch)")
         self._sync_header_actions()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        """Gracefully stop background timers and worker pools before window destruction."""
+        for page in self._tool_pages.values():
+            if hasattr(page, "_auto_run_timer"):
+                page._auto_run_timer.stop()
+            if hasattr(page, "_debounce_timer"):
+                page._debounce_timer.stop()
+        self.editor_page.shutdown()
+        self.plate_recognition_page.shutdown()
+        super().closeEvent(event)

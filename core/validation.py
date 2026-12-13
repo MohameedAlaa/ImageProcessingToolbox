@@ -80,7 +80,12 @@ def ensure_grayscale(image: np.ndarray) -> np.ndarray:
     if image.ndim == 2:
         return image.copy()
 
-    # STEP 3: Convert color channels to luminance grayscale via OpenCV.
+    # STEP 3: Convert color channels to luminance grayscale via OpenCV (or BT.601 for float64).
+    if image.dtype == np.float64:
+        b = image[:, :, 0]
+        g = image[:, :, 1]
+        r = image[:, :, 2]
+        return (0.114 * b + 0.587 * g + 0.299 * r).astype(np.float64)
     if image.shape[2] == 3:
         return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     return cv2.cvtColor(image, cv2.COLOR_BGRA2GRAY)

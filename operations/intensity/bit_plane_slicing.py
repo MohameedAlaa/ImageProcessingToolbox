@@ -45,8 +45,9 @@ def apply(image: np.ndarray, mask: int = DEFAULT_MASK) -> np.ndarray:
     if not (1 <= mask_int <= 255):
         raise ValueError(f"Bit mask must be between 1 and 255, got {mask_int}.")
 
-    # STEP 2: Convert input to single-channel grayscale.
+    # STEP 2: Convert input to single-channel 8-bit grayscale.
     gray = ensure_grayscale(image)
+    gray_u8 = gray if gray.dtype == np.uint8 else np.clip(np.rint(gray), 0, 255).astype(np.uint8)
 
     # STEP 3: Apply bitwise AND with mask and map non-zero pixels to 255, others to 0.
-    return np.where((gray & mask_int) != 0, 255, 0).astype(np.uint8)
+    return np.where((gray_u8 & mask_int) != 0, 255, 0).astype(np.uint8)

@@ -2,12 +2,12 @@
 # PIXELLAB OPERATION: GRAY LEVEL SLICING
 # SEARCH TAG: PX:INTENSITY:GRAY_LEVEL
 # ORIGINAL SOURCE: main (5).cpp
-# PURPOSE: Highlight pixels strictly inside (130, 200) to 255 and preserve others.
+# PURPOSE: Highlight pixels strictly inside (100, 200) to 255 (Legacy preset 130..200).
 # ============================================================
-"""Gray Level Slicing (from ``main (5).cpp``).
+"""Gray Level Slicing (from ``main (5).cpp`` & Lab 11).
 
-Highlights intensities strictly between ``lower`` (default ``130``) and
-``upper`` (default ``200``) to ``255`` while preserving all other pixels:
+Highlights intensities strictly between ``lower`` (default ``100``, Legacy ``130``) and
+``upper`` (default ``200``) to ``255`` while preserving (or suppressing) all other pixels:
 
     ``Output = 255 if (lower < Input < upper) else Input``
 """
@@ -40,7 +40,7 @@ def apply(
 
     Args:
         image: Input 2D grayscale or 3D BGR/BGRA image array.
-        lower: Strict lower threshold (default ``130``).
+        lower: Strict lower threshold (default ``100``, Legacy ``130``).
         upper: Strict upper threshold (default ``200``).
 
     Expected Input Format:

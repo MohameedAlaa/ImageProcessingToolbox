@@ -393,15 +393,23 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
 
         editor_save_path = os.environ.get("PIXELLAB_SELF_TEST_EDITOR_SAVE", "")
         ed_export_ok = True
-        if editor_save_path:
+        if editor_save_path and ed_orig is not None:
             out_ed = ed_page.export_to_path(editor_save_path)
-            ed_export_ok = out_ed.is_file() and load_image(out_ed).shape == (660, 1267, 3)
+            ed_export_ok = out_ed.is_file() and load_image(out_ed).shape == ed_orig.shape
 
         ed_page._apply_quick_transform("rot_cw")
         ed_send_ok = ed_page.send_to_toolbox()
         tb_after_send = window.image_state.get_image()
+        expected_rot_shape = (
+            (ed_orig.shape[1], ed_orig.shape[0], ed_orig.shape[2])
+            if ed_orig is not None and ed_orig.ndim == 3
+            else ((ed_orig.shape[1], ed_orig.shape[0]) if ed_orig is not None else None)
+        )
         ed_roundtrip_ok = bool(
-            ed_send_ok and tb_after_send is not None and tb_after_send.shape == (1267, 660, 3)
+            ed_send_ok
+            and tb_after_send is not None
+            and expected_rot_shape is not None
+            and tb_after_send.shape == expected_rot_shape
         )
         editor_studio_verified = bool(
             ed_loaded

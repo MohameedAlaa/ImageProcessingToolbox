@@ -1,9 +1,9 @@
 # ============================================================
 # PIXELLAB CORE: TOOL INPUT CAPABILITIES REGISTRY
 # SEARCH TAG: PX:CORE:CAPABILITIES
-# PURPOSE: Single source of truth for RGB / Grayscale support across all 30 operations.
+# PURPOSE: Single source of truth for RGB / Grayscale support across all 33 operations.
 # ============================================================
-"""Verified RGB and Grayscale input capability metadata for all 30 PixelLab tools."""
+"""Verified RGB and Grayscale input capability metadata for all 33 PixelLab tools."""
 
 from __future__ import annotations
 
@@ -108,7 +108,7 @@ TOOL_CAPABILITIES: dict[str, ToolCapability] = {
         rgb_support="Native",
         grayscale_support="Native",
         required_input="RGB or Grayscale",
-        conversion_behavior="No conversion; resizes RGB or Grayscale with INTER_NEAREST in Academic or Custom mode.",
+        conversion_behavior="No conversion; resizes RGB or Grayscale with INTER_NEAREST in Academic, Custom, or ROI Zoom mode.",
         requires_grayscale=False,
         native_rgb=True,
         badge_label="RGB + Grayscale",
@@ -211,7 +211,7 @@ TOOL_CAPABILITIES: dict[str, ToolCapability] = {
         native_rgb=False,
         badge_label="Grayscale Required",
     ),
-    # ---- E. Smoothing Filters (4) ----
+    # ---- E. Smoothing Filters (8) ----
     "traditional_filter": ToolCapability(
         tool_id="traditional_filter",
         name="Traditional (3x3 / 9)",
@@ -388,9 +388,9 @@ TOOL_CAPABILITIES: dict[str, ToolCapability] = {
         name="Dilation",
         category="Morphological Operations",
         rgb_support="Auto-converted to Grayscale -> Binary",
-        grayscale_support="Native (thresholded to Binary at T=50)",
+        grayscale_support="Native (thresholded to Binary at T=128)",
         required_input="Grayscale (luminance -> binary)",
-        conversion_behavior="Explicitly converts RGB to 2D Grayscale, applies THRESH_BINARY (default T=50), then dilates with a 9x9 structuring element.",
+        conversion_behavior="Explicitly converts RGB to 2D Grayscale, applies THRESH_BINARY (default T=128, Legacy demo preset T=50), then dilates with a 9x9 structuring element.",
         requires_grayscale=True,
         native_rgb=False,
         badge_label="Grayscale Required",
@@ -400,9 +400,9 @@ TOOL_CAPABILITIES: dict[str, ToolCapability] = {
         name="Erosion",
         category="Morphological Operations",
         rgb_support="Auto-converted to Grayscale -> Binary",
-        grayscale_support="Native (thresholded to Binary at T=50)",
+        grayscale_support="Native (thresholded to Binary at T=128)",
         required_input="Grayscale (luminance -> binary)",
-        conversion_behavior="Explicitly converts RGB to 2D Grayscale, applies THRESH_BINARY (default T=50), then erodes with a 9x9 structuring element.",
+        conversion_behavior="Explicitly converts RGB to 2D Grayscale, applies THRESH_BINARY (default T=128, Legacy demo preset T=50), then erodes with a 9x9 structuring element.",
         requires_grayscale=True,
         native_rgb=False,
         badge_label="Grayscale Required",

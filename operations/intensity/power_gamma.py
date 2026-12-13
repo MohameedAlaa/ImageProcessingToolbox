@@ -14,6 +14,8 @@ Preserves the original C++ exponent default ``1.5`` on raw ``0..255`` intensitie
 
 from __future__ import annotations
 
+import math
+
 import cv2
 import numpy as np
 
@@ -39,8 +41,10 @@ def apply(image: np.ndarray, exponent: float = DEFAULT_EXPONENT) -> np.ndarray:
         ``Output = normalize(Input ^ exponent, 0, 255, NORM_MINMAX)``
     """
     # STEP 1: Validate exponent > 0 and convert image to single-channel grayscale.
-    if exponent <= 0:
-        raise ValueError(f"Power exponent must be positive, got {exponent}.")
+    if isinstance(exponent, bool) or not isinstance(exponent, (int, float, np.integer, np.floating)):
+        raise TypeError(f"Power exponent must be numeric, got {type(exponent).__name__}.")
+    if not math.isfinite(float(exponent)) or exponent <= 0:
+        raise ValueError(f"Power exponent must be finite and positive, got {exponent}.")
 
     gray = ensure_grayscale(image)
 

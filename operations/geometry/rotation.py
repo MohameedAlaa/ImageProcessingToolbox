@@ -46,6 +46,11 @@ def build_rotation_matrix(
     Returns:
         2x3 ``np.float64`` rotation matrix matching ``myGetRotationMatrix2D``.
     """
+    for name, val in (("angle_deg", angle_deg), ("scale", scale)):
+        if isinstance(val, bool) or not isinstance(val, (int, float, np.integer, np.floating)):
+            raise TypeError(f"Rotation parameter {name} must be numeric, got {type(val).__name__}.")
+        if not math.isfinite(float(val)):
+            raise ValueError(f"Rotation parameter {name} must be finite, got {val}.")
     if scale <= 0:
         raise ValueError(f"Rotation scale must be positive, got {scale}.")
 

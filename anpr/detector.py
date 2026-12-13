@@ -94,7 +94,8 @@ class YoloV9OnnxPlateDetector:
             return True
         if self._explicit_path is not None:
             return self._explicit_path.is_file()
-        return self._model_manager.get_status()["plate_detector"]["present"]  # type: ignore[index]
+        item = self._model_manager.get_status(verify_hash=True)["plate_detector"]
+        return bool(item["present"] and item["integrity_ok"])
 
     def _get_session(self):
         if self._session is not None:
@@ -156,6 +157,8 @@ class YoloV9OnnxPlateDetector:
 
         detections: list[PlateDetection] = []
         for row in preds:
+            if not np.all(np.isfinite(row[:7])):
+                continue
             score = float(row[6])
             if score < conf_threshold:
                 continue

@@ -103,6 +103,8 @@ def correct_plate_perspective(
     min_quad_skew_deg: float = 3.5,
 ) -> PerspectiveResult:
     """Conditionally correct perspective or rotation without degrading already-aligned plates."""
+    if crop is None or crop.size == 0:
+        raise ValueError("Plate crop cannot be empty.")
     if crop.ndim == 2:
         gray = crop
     else:
@@ -161,10 +163,16 @@ def correct_plate_perspective(
         h, w = crop.shape[:2]
         center = (w / 2.0, h / 2.0)
         rot_mat = cv2.getRotationMatrix2D(center, angle_deg, 1.0)
+        cos_v = abs(float(rot_mat[0, 0]))
+        sin_v = abs(float(rot_mat[0, 1]))
+        new_w = max(w, int(math.ceil(h * sin_v + w * cos_v)))
+        new_h = max(h, int(math.ceil(h * cos_v + w * sin_v)))
+        rot_mat[0, 2] += (new_w / 2.0) - center[0]
+        rot_mat[1, 2] += (new_h / 2.0) - center[1]
         rotated = cv2.warpAffine(
             crop,
             rot_mat,
-            (w, h),
+            (new_w, new_h),
             flags=cv2.INTER_CUBIC,
             borderMode=cv2.BORDER_REPLICATE,
         )

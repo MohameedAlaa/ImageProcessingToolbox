@@ -64,12 +64,9 @@ def build_branding_assets(source_path: Path | None = None) -> tuple[Path, Path, 
 
     with Image.open(src_file) as raw_logo:
         logo_rgb = raw_logo.convert("RGB")
+        arr = np.array(logo_rgb, dtype=np.uint8)
         if src_file.resolve() != LOGO_PATH.resolve():
             logo_rgb.save(LOGO_PATH, format="PNG")
-        else:
-            # Ensure LOGO_PATH exists in PNG format
-            logo_rgb.save(LOGO_PATH, format="PNG")
-        arr = np.array(logo_rgb, dtype=np.uint8)
 
     h, w = arr.shape[:2]
 

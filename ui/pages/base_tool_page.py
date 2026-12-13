@@ -575,7 +575,8 @@ class BaseToolPage(QWidget):
             self.comparison_canvas.set_status_text("Execution failed")
             self._refresh_diagnostics(f"Error: {exc}")
             self.status_message.emit(f"{self.title} failed: {exc}")
-            QMessageBox.warning(self, f"{self.title} Error", str(exc))
+            if not auto:
+                QMessageBox.warning(self, f"{self.title} Error", str(exc))
             return False
         finally:
             self._update_run_button_appearance()

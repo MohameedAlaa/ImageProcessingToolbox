@@ -81,16 +81,17 @@ def validate_plate_text(
             "Egyptian plates require both Arabic letters and digits."
         )
 
-    # Check whether recognized letters belong to the verified Egyptian restricted alphabet
-    disallowed = [
-        ch
-        for ch in letters
-        if ch not in (EGYPT_EXTENDED_ACCEPTED_LETTERS if allow_bare_alef else EGYPT_OFFICIAL_LETTERS)
-    ]
+    # Check whether recognized letters belong to the active rule alphabet
+    if rules and rules != EGYPT_STANDARD_RULES:
+        base_allowed = frozenset().union(*(rule.allowed_letters for rule in rules))
+        accepted_allowed = base_allowed | ({"ا"} if allow_bare_alef else set())
+        set_label = "allowed plate letter set"
+    else:
+        accepted_allowed = EGYPT_EXTENDED_ACCEPTED_LETTERS if allow_bare_alef else EGYPT_OFFICIAL_LETTERS
+        set_label = "standard Egyptian 17-letter plate set"
+    disallowed = [ch for ch in letters if ch not in accepted_allowed]
     if disallowed:
-        warnings.append(
-            f"Contains letter(s) outside standard Egyptian 17-letter plate set: {' '.join(disallowed)}"
-        )
+        warnings.append(f"Contains letter(s) outside {set_label}: {' '.join(disallowed)}")
 
     if "ا" in letters and allow_bare_alef:
         warnings.append("Note: Bare Alef ('ا') detected; standard Egyptian plates typically use 'أ'.")

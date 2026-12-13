@@ -307,7 +307,14 @@ def apply_ideal_low_pass(
         ycrcb_out = cv2.merge([filtered_y_u8, context.cr_channel, context.cb_channel])
         bgr_out = cv2.cvtColor(ycrcb_out, cv2.COLOR_YCrCb2BGR)
         if context.color_mode == "ycrcb_luminance_alpha" and context.alpha_channel is not None:
-            processed = np.dstack([bgr_out, context.alpha_channel])
+            alpha = context.alpha_channel
+            if alpha.dtype == np.uint16:
+                alpha_u8 = (alpha // 256).astype(np.uint8)
+            elif alpha.dtype != np.uint8:
+                alpha_u8 = np.clip(np.rint(alpha), 0, 255).astype(np.uint8)
+            else:
+                alpha_u8 = alpha
+            processed = np.dstack([bgr_out, alpha_u8])
         else:
             processed = bgr_out
 

@@ -85,11 +85,24 @@ def normalize_plate_text(raw_text: str) -> NormalizationResult:
     cleaned = unicodedata.normalize("NFC", raw_text)
     cleaned = _NOISE_CHARS_RE.sub("", cleaned)
 
-    # STEP 2: Remove known standalone plate header banners ("مصر", "EGYPT") if present.
-    for hdr in _HEADER_WORDS:
-        if hdr in cleaned:
-            cleaned = cleaned.replace(hdr, " ")
+    # STEP 2: Remove known standalone plate header banners ("مصر", "EGYPT") safely.
+    # Strip English "EGYPT" tokens unconditionally; strip "مصر" only when an English
+    # header was also present or other Arabic letters remain (so a real plate with
+    # letters "م ص ر" alone is never silently wiped out).
+    english_header_removed = False
+    for hdr in ("EGYPT", "Egypt", "egypt"):
+        if re.search(rf"(?<![A-Za-z]){re.escape(hdr)}(?![A-Za-z])", cleaned):
+            cleaned = re.sub(rf"(?<![A-Za-z]){re.escape(hdr)}(?![A-Za-z])", " ", cleaned)
             removed_headers.append(hdr)
+            english_header_removed = True
+
+    if "مصر" in cleaned:
+        candidate = cleaned.replace("مصر", " ")
+        remaining_arabic = any(is_arabic_letter(ch) for ch in candidate)
+        if english_header_removed or remaining_arabic:
+            cleaned = candidate
+            removed_headers.append("مصر")
+
     if removed_headers:
         notes.append(f"Removed plate header tokens: {', '.join(removed_headers)}")
 
