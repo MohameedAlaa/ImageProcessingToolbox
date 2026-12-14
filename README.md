@@ -1,10 +1,15 @@
 # PixelLab | Image Processing Toolbox
 
-A modern **PySide6** desktop workstation implementing classical digital image processing algorithms from **11 authoritative C++ OpenCV source files** and **18 Digital Image Processing Labs** in clean, modular Python — paired with an isolated **Editor Studio** and an offline **Applied AI Arabic Vehicle License Plate Recognition (ANPR)** workspace.
+A modern **PySide6** desktop workstation implementing classical digital image processing algorithms from **11 authoritative C++ OpenCV source files** and **18 Digital Image Processing Labs** in clean, modular Python — organized around three permanent top-level workspaces: **Dashboard** (33 academic operations across 9 categories), **Editor Studio** (contextual three-column editor with standalone Noise synthesis and 25 classic operations), and **Arabic Plate OCR** (offline Applied AI Egyptian ANPR).
 
-![PixelLab Dashboard](docs/screenshots/app/dashboard.png)
+![PixelLab Dashboard](docs/screenshots/pixellab_dashboard.png)
 
 ## Highlights & Capabilities
+
+### 0. Unified 3-Workspace Navigation & Global Search (`Ctrl+K`)
+- **Permanent Top-Level Workspace Switcher (`ui/main_window.py`):** Always-accessible switcher across **Dashboard**, **Editor Studio**, and **Arabic Plate OCR**, isolating `core.ImageState`, `editor.EditorDocument`, and `anpr/` state across workspace transitions.
+- **Contextual Left Sidebar:** Dynamically adapts to the active workspace — collapsible 9-category / 33-operation Toolbox browser in **Dashboard**, 5 grouped Editor tool sections (`Canvas`, `Geometry`, `Adjustments`, `Effects`, `Classic Processing`) in **Editor Studio**, and offline ANPR quick actions in **Arabic Plate OCR**.
+- **Global Command Palette (`Ctrl+K`):** Multi-word search across Dashboard tools, Editor Studio tools (`Noise`, `Light & Color`, `Crop`, `Selection`, `History`, and the 25 `PixelLab Ops`), and **Arabic Plate OCR** aliases.
 
 ### 1. Academic Image Processing Toolbox (33 Modules · 9 Categories)
 - **Image Basics (`3`):** `image_info`, `grayscale_conversion`, `min_max_intensity`
@@ -16,16 +21,22 @@ A modern **PySide6** desktop workstation implementing classical digital image pr
 - **Frequency Domain (`1`):** `ideal_low_pass_dft` (optimal even zero-padded `cv2.dft`, cached quadrant-shifted spectrum, circular mask `D < D0`, `YCrCb` luminance color preservation & Academic Grayscale toggle)
 - **Morphological Operations (`2`):** `dilation`, `erosion` (`9×9 CV_8U` structuring element, `T=128` binary threshold + Legacy Demo `T=50` preset, Binary Input stage preview)
 - **Segmentation (`2`):** `log_segmentation` (`5×5` zero-sum LoG kernel, `CV_8UC1` Academic & signed `CV_32F` modes), `threshold_segmentation` (`T=128` across `0..255` + Legacy Demo `T=100` across `0..200`)
-- **Strict Academic Integrity:** Preserves original mathematical formulas, kernels, normalization divisors, and default parameters from the C++ references without adding unauthorized algorithms to the Toolbox.
+- **Strict Academic Integrity:** Preserves original mathematical formulas, kernels, normalization divisors, and default parameters from the C++ references without adding unauthorized algorithms (such as Editor Noise) to the Toolbox.
 
-### 2. Independent Editor Studio Workspace (25 Integrated Operations)
-![PixelLab Editor Studio](docs/screenshots/app/editor_studio.png)
-- Isolated `EditorDocument` (`editor/`) completely decoupled from the Toolbox `ImageState`, with explicit `Open in Editor` and `Send to Toolbox` transfers.
-- Non-destructive Undo/Redo & clickable History (`MAX_HISTORY = 30`, `512 MB` RAM budget), interactive zoom/pan/Before-After split canvas, crop with aspect-ratio presets (`Free`, `1:1`, `4:3`, `16:9`, `Original`), and movable/resizable Rectangular/Elliptical selections with invert & Gaussian feathering (`0..40 px`).
-- 9 LUT-accelerated **Light & Color** adjustments (`Brightness`, `Exposure`, `Contrast`, `Gamma`, `Saturation`, `Vibrance`, `Hue`, `Temperature`, `Tint`), live search across the **25** classic Toolbox algorithms via `editor/operation_adapter.py`, background `QThreadPool` processing (`>= 1 MP`), and `PNG`/`JPEG`/`BMP` export.
+### 2. Independent Editor Studio Workspace (3-Column Layout · Noise · 25 Classic Ops)
+![PixelLab Editor Studio](docs/screenshots/pixellab_editor_studio.png)
+- **Three-Column Architecture (`ui/pages/editor_page.py`):** Contextual left navigation (`Canvas`, `Geometry`, `Adjustments`, `Effects`, `Classic Processing`), central interactive canvas (`ui/editor/editor_canvas.py`), and persistent collapsible right Inspector (`Tool`, `Adjust`, `Ops`, `History`) with explicit tool-to-tab routing.
+- **Isolated `EditorDocument` (`editor/`):** Completely decoupled from Toolbox `ImageState`, with explicit `Open in Editor` / `Send to Toolbox` transfers, bounded Undo/Redo (`MAX_HISTORY = 30`, `512 MB`), clickable History jump list, crop aspect presets, movable/resizable Rectangle/Ellipse selections with invert & feathering (`0..40 px`), and `PNG`/`JPEG`/`BMP` export.
+- **Dedicated Noise Tool (`editor/noise.py`):** Vectorized standalone synthesis under **`Effects → Noise`** supporting **Gaussian**, **Salt & Pepper** (pixel-level RGB-aligned impulses), **Uniform**, and **Speckle** models across `uint8`, `uint16`, `float32`, and `float64` with alpha preservation, stable preview seeds (never accumulating across drags), `New Random Sample`, exact preview-to-apply identity, and `QThreadPool` async execution (`>= 1 MP`). Note: Noise is an independent Editor feature and is never added as a 34th academic operation or a 26th PixelLab Ops adapter entry.
+
+![Editor Studio Noise Tool](docs/screenshots/pixellab_editor_noise.png)
+
+- **Modernized PixelLab Ops Inspector (25 Operations):** Compact header, live multi-word operation search, category filter (`All Categories (25)` + 7 category counts), synchronized scrollable operation list, concise compatibility badges (`Selection OK` / `Full Image Only`), collapsible monospace Formula & Kernel details, scope selector, optional Auto Preview, and direct reuse of `editor/operation_adapter.py`.
+
+![Editor Studio PixelLab Ops](docs/screenshots/pixellab_editor_ops.png)
 
 ### 3. Applied AI — Arabic Vehicle License Plate Recognition (`anpr/`)
-![Arabic Plate OCR Workspace](docs/screenshots/anpr/06_arabic_ocr_result.png)
+![Arabic Plate OCR Workspace](docs/screenshots/pixellab_arabic_ocr_result.png)
 - Completely isolated offline workspace under **`APPLIED AI → Arabic Plate OCR`**, running 100% locally on CPU via **ONNX Runtime** (`YOLOv9-T-384` plate detector + `PP-OCRv5` DBNet text detector + `PP-OCRv5` Arabic CTC recognizer).
 - Conditional perspective/affine deskewing, adaptive preprocessing variants, `visual_ltr_to_logical()` RTL decoding, NFC & digit normalization (`٠-٩` / `۰-۹` <-> `0-9`) with zero silent Arabic letter substitution, configurable Egyptian format validation (Cairo `3+3`, Giza `4+2`, Governorates `4+3`, 17-letter set), manual ROI selection, and editable RTL results preserving raw OCR output. See [ARABIC_PLATE_RECOGNITION.md](ARABIC_PLATE_RECOGNITION.md).
 
@@ -43,12 +54,12 @@ ImageProcessingToolbox/
 │   ├── branding/                 # Official logo PNG, square P icon PNG, and 7-size ICO
 │   └── models/anpr/              # Verified offline ONNX weights + SHA-256 manifest + notices
 ├── core/                         # Input validation, Unicode-safe I/O, capability matrix, ImageState
-├── editor/                       # Isolated EditorDocument, Selection masks, BasicEdits, 25-op adapter
+├── editor/                       # Isolated EditorDocument, Selection masks, BasicEdits, Noise, 25-op adapter
 ├── operations/                   # 33 standalone image processing modules across 9 packages
 ├── packaging/                    # Icon generator, build, install, uninstall PowerShell scripts
 ├── ui/                           # PySide6 theme, widgets, Dashboard, 33 tool pages, Editor, ANPR
 ├── docs/                         # Concepts guide, code discussion index, Q&A, Visual QA screenshots
-└── tests/                        # 22 pytest suites (unit, integration, GUI, real-ONNX, regressions)
+└── tests/                        # 24 pytest suites (unit, integration, Noise, navigation, GUI, real-ONNX)
 ```
 
 ## Installation & Launch
@@ -66,7 +77,7 @@ ImageProcessingToolbox/
    python main.py
    ```
 
-4. Run the full test suite (`249` tests passing across unit, Editor, GUI, real-ONNX ANPR, and audit regressions):
+4. Run the full test suite (`258` tests across unit, Editor, Noise, navigation, GUI, real-ONNX ANPR, and audit regressions):
 
    ```powershell
    python -m pytest -v
@@ -81,7 +92,7 @@ ImageProcessingToolbox/
 - `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`: Undo / Redo inside Editor Studio
 - `Escape`: Cancel active Editor preview, Crop frame, or Selection mask
 - `Ctrl+=` / `Ctrl+-` / `Ctrl+0` / `Ctrl+1`: Zoom In / Zoom Out / Fit to View / 1:1 Actual Size inside Editor Studio
-- `V`, `M`, `C`, `R`, `F`, `S`, `A`, `P`, `B`: Quick-switch Editor Studio tools and Before/After split view (when no input box is focused)
+- `V`, `M`, `C`, `R`, `F`, `S`, `A`, `N`, `P`, `B`: Quick-switch Editor Studio tools (including Noise `N`) and Before/After split view (when no input box is focused)
 
 ## Offline ONNX Models & Integrity Verification
 
