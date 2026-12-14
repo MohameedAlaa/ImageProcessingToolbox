@@ -20,6 +20,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QComboBox,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -41,6 +42,7 @@ from PySide6.QtWidgets import (
 from anpr.input_validator import load_and_validate_image
 from anpr.models import BoundingBox, ImageMetadata, PipelineResult, PlateRecognitionResult
 from anpr.pipeline import ANPRPipeline
+from anpr.validator import VALIDATION_PROFILES, ValidationProfile
 from core.image_io import SUPPORTED_EXTENSIONS, save_image
 from ui.anpr.plate_canvas import CanvasBoxOverlay, PlateImageCanvas
 from ui.styles.theme import PALETTE
@@ -70,6 +72,7 @@ class _ANPRRecognitionTask(QRunnable):
         enable_perspective: bool,
         cancel_event: threading.Event,
         lock: threading.Lock,
+        validation_profile: ValidationProfile = "auto",
     ) -> None:
         super().__init__()
         self.signals = _ANPRWorkerSignals()
@@ -82,6 +85,7 @@ class _ANPRRecognitionTask(QRunnable):
         self._enable_perspective = enable_perspective
         self._cancel_event = cancel_event
         self._lock = lock
+        self._validation_profile: ValidationProfile = validation_profile
 
     def run(self) -> None:
         try:
@@ -97,16 +101,19 @@ class _ANPRRecognitionTask(QRunnable):
                         self._image,
                         self._manual_bbox,
                         enable_perspective=self._enable_perspective,
+                        validation_profile=self._validation_profile,
                     )
                 elif self._mode == "direct_crop":
                     res = self._pipeline.recognize_plate_crop_directly(
                         self._image,
                         enable_perspective=self._enable_perspective,
+                        validation_profile=self._validation_profile,
                     )
                 else:
                     res = self._pipeline.recognize_image(
                         self._image,
                         enable_perspective=self._enable_perspective,
+                        validation_profile=self._validation_profile,
                     )
                 res.source_path = self._source_path
                 for plate in res.plates:
@@ -290,7 +297,7 @@ class PlateRecognitionPage(QWidget):
         title_col.setSpacing(2)
         title = QLabel("Arabic Plate OCR")
         title.setObjectName("PageTitle")
-        subtitle = QLabel("Egyptian Vehicle License Plate Recognition")
+        subtitle = QLabel("Bilingual Arabic & English Vehicle License Plate Recognition")
         subtitle.setObjectName("MutedText")
         subtitle.setWordWrap(True)
         subtitle.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
@@ -375,9 +382,9 @@ class PlateRecognitionPage(QWidget):
         opts_row = QHBoxLayout()
         opts_row.setSpacing(14)
 
-        self.direct_crop_checkbox = QCheckBox("Direct Plate Crop")
+        self.direct_crop_checkbox = QCheckBox("Direct Plate Crop (Full-Image Fallback)")
         self.direct_crop_checkbox.setToolTip(
-            "Treat the uploaded image as an already-cropped plate (skip vehicle plate detector)"
+            "Explicit fallback: bypass vehicle plate detector and run OCR on the full uploaded image"
         )
         opts_row.addWidget(self.direct_crop_checkbox)
 
@@ -387,6 +394,17 @@ class PlateRecognitionPage(QWidget):
             "Apply conditional perspective/deskew correction when tilt is detected"
         )
         opts_row.addWidget(self.perspective_checkbox)
+
+        prof_lbl = QLabel("Validation Profile:")
+        prof_lbl.setObjectName("MutedText")
+        opts_row.addWidget(prof_lbl)
+        self.validation_profile_combo = QComboBox()
+        for prof_key, prof_label in VALIDATION_PROFILES:
+            self.validation_profile_combo.addItem(prof_label, prof_key)
+        self.validation_profile_combo.setToolTip(
+            "Choose Automatic script-based rules, Egyptian Arabic rules, International Latin, or None"
+        )
+        opts_row.addWidget(self.validation_profile_combo)
         opts_row.addStretch(1)
         layout.addLayout(opts_row)
         return bar
@@ -511,8 +529,14 @@ class PlateRecognitionPage(QWidget):
         r_lay.setSpacing(8)
 
         r_head = QHBoxLayout()
-        r_title = QLabel("Recognized Arabic Plate")
+        r_title = QLabel("Recognized Plate")
         r_title.setObjectName("SectionTitle")
+        self.script_badge = QLabel("—")
+        self.script_badge.setObjectName("StatusPill")
+        self.script_badge.setVisible(False)
+        self.rec_status_badge = QLabel("")
+        self.rec_status_badge.setObjectName("StatusPill")
+        self.rec_status_badge.setVisible(False)
         self.low_conf_badge = QLabel("LOW CONFIDENCE")
         self.low_conf_badge.setObjectName("StatusPill")
         self.low_conf_badge.setStyleSheet(
@@ -521,6 +545,8 @@ class PlateRecognitionPage(QWidget):
         self.low_conf_badge.setVisible(False)
         r_head.addWidget(r_title)
         r_head.addStretch(1)
+        r_head.addWidget(self.script_badge)
+        r_head.addWidget(self.rec_status_badge)
         r_head.addWidget(self.low_conf_badge)
         r_lay.addLayout(r_head)
 
@@ -575,7 +601,7 @@ class PlateRecognitionPage(QWidget):
 
         # Raw vs Normalized read-only telemetry
         self.raw_ocr_value = self._add_kv_row(r_lay, "Raw OCR Output:", "—", rtl=False)
-        self.normalized_value = self._add_kv_row(r_lay, "Normalized (Western):", "—", rtl=True)
+        self.normalized_value = self._add_kv_row(r_lay, "Normalized Text:", "—", rtl=True)
         lay.addWidget(result_card)
 
         # 3. Confidence & Format Validation Card
@@ -586,12 +612,14 @@ class PlateRecognitionPage(QWidget):
         m_lay.setContentsMargins(12, 12, 12, 12)
         m_lay.setSpacing(6)
 
-        m_title = QLabel("Confidence & Format Validation")
+        m_title = QLabel("Detection, OCR & Format Validation")
         m_title.setObjectName("SectionTitle")
         m_lay.addWidget(m_title)
 
+        self.det_status_value = self._add_kv_row(m_lay, "Detection Status:", "—")
         self.det_conf_value = self._add_kv_row(m_lay, "Detection Confidence:", "—")
         self.ocr_conf_value = self._add_kv_row(m_lay, "OCR Confidence:", "—")
+        self.val_profile_value = self._add_kv_row(m_lay, "Validation Profile:", "—")
         self.validation_value = self._add_kv_row(m_lay, "Format Validation:", "—")
         self.rule_hint_value = self._add_kv_row(m_lay, "Matched Rule:", "—")
 
@@ -804,7 +832,10 @@ class PlateRecognitionPage(QWidget):
         self.cancel_btn.setVisible(True)
         self._sync_control_states()
 
-        self.status_message.emit("Running local Arabic plate recognition…")
+        self.status_message.emit("Running local bilingual plate recognition…")
+        selected_profile: ValidationProfile = (
+            self.validation_profile_combo.currentData() or "auto"
+        )
         task = _ANPRRecognitionTask(
             token=token,
             pipeline=self._pipeline,
@@ -815,6 +846,7 @@ class PlateRecognitionPage(QWidget):
             enable_perspective=self.perspective_checkbox.isChecked(),
             cancel_event=cancel_ev,
             lock=self._inference_lock,
+            validation_profile=selected_profile,
         )
         task.signals.finished.connect(self._on_worker_finished)
         self._pending_tasks.append(task)
@@ -956,6 +988,7 @@ class PlateRecognitionPage(QWidget):
 
         if n == 0:
             self._clear_result_views(keep_list=False)
+            self.det_status_value.setText(result.detection_status)
             msg = result.warnings[0] if result.warnings else "No license plate detected."
             self._show_banner(msg, kind="warning")
             self.status_message.emit(msg)
@@ -1008,8 +1041,53 @@ class PlateRecognitionPage(QWidget):
             f"Plate #{index + 1} · {persp_tag} · OCR variant: {plate.selected_preprocess_variant}"
         )
 
-        # Arabic Display + Editable Field (preserving raw_ocr_text separately)
-        display_txt = plate.effective_text or "—"
+        # Script-aware layout direction (never manually reverse Unicode strings)
+        is_rtl_script = plate.script_type == "ARABIC"
+        if is_rtl_script:
+            self.arabic_result_label.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+            self.arabic_result_label.setAlignment(
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            )
+            self.edit_result_input.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+            self.edit_result_input.setAlignment(Qt.AlignmentFlag.AlignRight)
+            self.edit_result_input.setPlaceholderText("أ ب ج ١٢٣٤")
+            self.normalized_value.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+            self.normalized_value.setAlignment(
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            )
+        else:
+            self.arabic_result_label.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+            self.arabic_result_label.setAlignment(
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+            )
+            self.edit_result_input.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+            self.edit_result_input.setAlignment(Qt.AlignmentFlag.AlignLeft)
+            self.edit_result_input.setPlaceholderText(
+                "DXB 4521 أ ب ج" if plate.script_type == "MIXED" else "M EV 332E"
+            )
+            self.normalized_value.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+            self.normalized_value.setAlignment(
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+            )
+
+        self.script_badge.setText(plate.script_type)
+        self.script_badge.setVisible(True)
+
+        self.rec_status_badge.setText(plate.recognition_status.replace("_", " "))
+        rec_color = (
+            PALETTE["accent_success"]
+            if plate.recognition_status == "RECOGNIZED"
+            else (
+                PALETTE["accent_error"]
+                if plate.recognition_status in ("ABSTAINED", "UNREADABLE")
+                else PALETTE["accent_amber"]
+            )
+        )
+        self.rec_status_badge.setStyleSheet(f"color: {rec_color};")
+        self.rec_status_badge.setVisible(True)
+
+        # Display + Editable Field (preserving raw_ocr_text separately)
+        display_txt = plate.effective_text or ("— (Abstained)" if plate.abstained else "—")
         self.arabic_result_label.setText(display_txt)
 
         self._updating_edit_field = True
@@ -1020,11 +1098,16 @@ class PlateRecognitionPage(QWidget):
         self.raw_ocr_value.setText(plate.raw_ocr_text or "—")
         self.normalized_value.setText(plate.normalized_text or "—")
 
-        # Separate confidence metrics
+        # Separate detection status & confidence metrics
+        self.det_status_value.setText(plate.detection_status)
         if plate.detection_confidence is not None:
             self.det_conf_value.setText(f"{plate.detection_confidence * 100:.1f}%")
+        elif plate.detection_status == "FULL_IMAGE_FALLBACK":
+            self.det_conf_value.setText("Unavailable (Full-Image Fallback)")
+        elif plate.detection_status == "MANUAL_ROI":
+            self.det_conf_value.setText("Unavailable (Manual ROI)")
         else:
-            self.det_conf_value.setText(f"N/A ({plate.detection_source})")
+            self.det_conf_value.setText(f"Unavailable ({plate.detection_source})")
 
         if plate.ocr_confidence is not None:
             self.ocr_conf_value.setText(f"{plate.ocr_confidence * 100:.1f}%")
@@ -1034,10 +1117,15 @@ class PlateRecognitionPage(QWidget):
         self.low_conf_badge.setVisible(plate.low_confidence)
 
         val = plate.validation
+        self.val_profile_value.setText(val.profile)
         val_color = (
             PALETTE["accent_success"]
             if val.status == "valid"
-            else (PALETTE["accent_amber"] if val.status == "unknown" else PALETTE["accent_error"])
+            else (
+                PALETTE["accent_error"]
+                if val.status == "invalid"
+                else (PALETTE["accent_primary"] if val.status == "unverified" else PALETTE["accent_amber"])
+            )
         )
         self.validation_value.setText(val.status.upper())
         self.validation_value.setStyleSheet(f"color: {val_color}; font-weight: 700;")
@@ -1055,7 +1143,7 @@ class PlateRecognitionPage(QWidget):
 
         if plate.warnings:
             self.warnings_label.setText("\n".join(f"• {w}" for w in plate.warnings))
-            if plate.low_confidence:
+            if plate.low_confidence or plate.detection_status == "FULL_IMAGE_FALLBACK":
                 self._show_banner(plate.warnings[0], kind="warning")
             else:
                 self._hide_banner()
@@ -1069,7 +1157,7 @@ class PlateRecognitionPage(QWidget):
         plate = self._active_plate()
         if plate is None:
             return
-        original_auto = plate.display_arabic_text or plate.normalized_text
+        original_auto = plate.recognized_text or plate.display_arabic_text or plate.normalized_text
         plate.edited_text = text if text != original_auto else None
         self.arabic_result_label.setText(plate.effective_text or "—")
         self._sync_active_plate_list_item(plate)
@@ -1094,7 +1182,7 @@ class PlateRecognitionPage(QWidget):
         item.setText(f"#{row + 1} · {txt}  [Det: {det_s}, OCR: {ocr_s}]")
 
     def _update_edit_diff_label(self, plate: PlateRecognitionResult) -> None:
-        original_auto = plate.display_arabic_text or plate.normalized_text
+        original_auto = plate.recognized_text or plate.display_arabic_text or plate.normalized_text
         if plate.edited_text is not None and plate.edited_text != original_auto:
             self.edit_diff_label.setText(
                 f"Edited manually · Original OCR kept intact: {original_auto or '—'}"
@@ -1144,15 +1232,28 @@ class PlateRecognitionPage(QWidget):
         self.corrected_viewer.set_image(None)
         self.preprocessed_viewer.set_image(None)
         self.stage_meta_label.setText("Run recognition to inspect pipeline stages")
+        self.script_badge.setText("—")
+        self.script_badge.setVisible(False)
+        self.rec_status_badge.setText("")
+        self.rec_status_badge.setVisible(False)
+        self.arabic_result_label.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.arabic_result_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         self.arabic_result_label.setText("—")
         self._updating_edit_field = True
+        self.edit_result_input.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.edit_result_input.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.edit_result_input.setPlaceholderText("أ ب ج ١٢٣٤")
         self.edit_result_input.clear()
         self._updating_edit_field = False
         self.edit_diff_label.setVisible(False)
         self.raw_ocr_value.setText("—")
         self.normalized_value.setText("—")
+        self.det_status_value.setText("—")
         self.det_conf_value.setText("—")
         self.ocr_conf_value.setText("—")
+        self.val_profile_value.setText("—")
         self.validation_value.setText("—")
         self.validation_value.setStyleSheet("")
         self.rule_hint_value.setText("—")
@@ -1229,6 +1330,7 @@ class PlateRecognitionPage(QWidget):
         self.manual_select_btn.setEnabled(idle and has_img)
         self.direct_crop_checkbox.setEnabled(idle)
         self.perspective_checkbox.setEnabled(idle)
+        self.validation_profile_combo.setEnabled(idle)
         self.reprocess_btn.setEnabled(idle and has_img and (has_plates or self.canvas.get_manual_bbox() is not None))
         self.reset_btn.setEnabled(idle and (has_res or self.canvas.get_manual_bbox() is not None))
         self.export_btn.setEnabled(idle and has_res)

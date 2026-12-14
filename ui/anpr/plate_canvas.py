@@ -92,7 +92,7 @@ class PlateImageCanvas(QWidget):
         icon_lbl.setPixmap(make_icon("plate_ocr", PALETTE["accent_primary"], 34).pixmap(34, 34))
         lay.addWidget(icon_lbl)
 
-        title = QLabel("Arabic License Plate Recognition")
+        title = QLabel("Bilingual License Plate Recognition")
         title.setObjectName("PageTitle")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setWordWrap(True)
@@ -101,7 +101,7 @@ class PlateImageCanvas(QWidget):
 
         sub = QLabel(
             "Open a vehicle image (or a cropped license plate) to detect plate regions, "
-            "correct perspective, and recognize Arabic letters and digits locally."
+            "correct perspective, and recognize Arabic and English plate characters locally."
         )
         sub.setObjectName("MutedText")
         sub.setWordWrap(True)
@@ -284,11 +284,16 @@ class PlateImageCanvas(QWidget):
 
         for ov in self._overlays:
             is_sel = ov.index == self._selected_index
+            is_fallback = ov.source == "full_crop"
             if is_sel:
-                color = QColor(PALETTE["accent_amber"] if ov.low_confidence else PALETTE["accent_success"])
+                color = QColor(
+                    PALETTE["accent_amber"]
+                    if (ov.low_confidence or is_fallback)
+                    else PALETTE["accent_success"]
+                )
                 pen_w = 2.6
             else:
-                color = QColor(PALETTE["accent_primary"])
+                color = QColor(PALETTE["accent_amber"] if is_fallback else PALETTE["accent_primary"])
                 pen_w = 1.8
 
             box_rect = self._image_box_to_widget_rect(ov.bbox, img_rect)
@@ -300,7 +305,12 @@ class PlateImageCanvas(QWidget):
             painter.setPen(pen)
             painter.drawRect(box_rect)
 
-            conf_txt = f" {ov.confidence * 100:.0f}%" if ov.confidence is not None else " Manual"
+            if ov.confidence is not None:
+                conf_txt = f" {ov.confidence * 100:.0f}%"
+            elif is_fallback:
+                conf_txt = " Full Fallback"
+            else:
+                conf_txt = " Manual"
             tag = f"#{ov.index + 1}{conf_txt}"
             fm = painter.fontMetrics()
             tw = fm.horizontalAdvance(tag) + 12

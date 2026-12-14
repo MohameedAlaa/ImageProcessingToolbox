@@ -108,13 +108,17 @@ APPLIED_AI_WORKSPACES: tuple[AppliedAIWorkspaceSpec, ...] = (
     AppliedAIWorkspaceSpec(
         key="plate_recognition",
         title="Arabic Plate OCR",
-        subtitle="Egyptian Vehicle License Plate Recognition",
+        subtitle="Bilingual Arabic & English Vehicle License Plate Recognition",
         section_key="applied_ai",
         section_title="Applied AI",
         icon="plate_ocr",
         aliases=(
             "Arabic Plate OCR",
             "Arabic Plate Recognition",
+            "Bilingual Plate OCR",
+            "English Plate OCR",
+            "English Plate",
+            "Latin Plate",
             "Plate Recognition",
             "License Plate",
             "OCR",
@@ -414,7 +418,7 @@ class MainWindow(QMainWindow):
         ws_specs = (
             ("dashboard", "dashboard", "  Dashboard", "Dashboard — 33 Academic Operations & 9 Categories"),
             ("editor_studio", "editor", "  Editor Studio", "Editor Studio — Interactive Canvas, Noise & 25 Ops"),
-            ("plate_recognition", "plate_ocr", "  Arabic Plate OCR", "Applied AI — Egyptian Vehicle License Plate Recognition"),
+            ("plate_recognition", "plate_ocr", "  Arabic Plate OCR", "Applied AI — Bilingual Arabic & English License Plate Recognition"),
         )
         for key, icon_name, label, tip in ws_specs:
             btn = QPushButton(label)
@@ -558,7 +562,7 @@ class MainWindow(QMainWindow):
         oc_lay = QVBoxLayout(ocr_card)
         oc_lay.setContentsMargins(10, 10, 10, 10)
         oc_lay.setSpacing(6)
-        oc_title = QLabel("Egyptian License Plate Recognition")
+        oc_title = QLabel("Bilingual License Plate Recognition")
         oc_title.setObjectName("SectionTitle")
         oc_title.setWordWrap(True)
         oc_lay.addWidget(oc_title)
@@ -566,8 +570,8 @@ class MainWindow(QMainWindow):
             "Dedicated Applied AI workspace:\n"
             "• YOLOv9 Plate Detection\n"
             "• Perspective Rectification\n"
-            "• PP-OCRv5 Arabic Recognition\n"
-            "• RTL Normalization & Validation\n"
+            "• PP-OCRv5 Arabic & Latin OCR\n"
+            "• Script-Aware RTL/LTR & Validation\n"
             "• Manual ROI & Editable Results"
         )
         oc_desc.setObjectName("MutedText")
