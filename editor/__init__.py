@@ -29,13 +29,16 @@ from editor.noise import (
     validate_noise_params,
 )
 from editor.operation_adapter import (
+    EDITOR_DASHBOARD_CATEGORIES,
     EDITOR_OPERATIONS,
+    EditorCategoryGroupSpec,
     EditorOpExecutionResult,
     EditorOperationSpec,
     ParamSpec,
     execute_editor_operation,
     get_editor_operation,
     list_operations_by_category,
+    list_operations_by_dashboard_category,
     search_editor_operations,
 )
 from editor.selection import (
@@ -49,7 +52,9 @@ from editor.selection import (
 
 __all__ = [
     "AdjustmentParams",
+    "EDITOR_DASHBOARD_CATEGORIES",
     "EDITOR_OPERATIONS",
+    "EditorCategoryGroupSpec",
     "EditorDocument",
     "EditorOpExecutionResult",
     "EditorOperationSpec",
@@ -75,6 +80,7 @@ __all__ = [
     "generate_random_seed",
     "get_editor_operation",
     "list_operations_by_category",
+    "list_operations_by_dashboard_category",
     "resize_image",
     "rotate_180",
     "rotate_90_ccw",

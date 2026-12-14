@@ -58,14 +58,13 @@ from editor.noise import (
     generate_random_seed,
 )
 from editor.operation_adapter import (
-    EDITOR_CATEGORY_ORDER,
+    EDITOR_DASHBOARD_CATEGORIES,
     DFTCacheSlot,
     EditorOpExecutionResult,
     ParamSpec,
     execute_editor_operation,
     get_editor_operation,
-    list_operations_by_category,
-    search_editor_operations,
+    list_operations_by_dashboard_category,
 )
 from editor.selection import SelectionShape, SelectionState
 from operations.frequency_domain import ideal_low_pass
@@ -414,6 +413,22 @@ class EditorExportDialog(QDialog):
         return p
 
 
+class _AdaptiveStackedWidget(QStackedWidget):
+    """QStackedWidget whose vertical sizeHint adapts to the active page only."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.currentChanged.connect(lambda _idx: self.updateGeometry())
+
+    def sizeHint(self) -> Any:
+        cur = self.currentWidget()
+        return cur.sizeHint() if cur is not None else super().sizeHint()
+
+    def minimumSizeHint(self) -> Any:
+        cur = self.currentWidget()
+        return cur.minimumSizeHint() if cur is not None else super().minimumSizeHint()
+
+
 class EditorStudioPage(QWidget):
     """Independent interactive Editor Studio preserving document isolation from the Toolbox."""
 
@@ -439,6 +454,14 @@ class EditorStudioPage(QWidget):
         self._adj_controls: dict[str, tuple[QSlider, Any, float]] = {}
         self._adj_labels: dict[str, QLabel] = {}
         self._adj_reset_btns: dict[str, QPushButton] = {}
+        self._ops_cat_expanded: dict[str, bool] = {}
+        self._ops_cat_defaults: dict[str, bool] = {}
+        self._ops_category_frames: dict[str, QFrame] = {}
+        self._ops_category_buttons: dict[str, QPushButton] = {}
+        self._ops_category_bodies: dict[str, QWidget] = {}
+        self._ops_cat_empty_labels: dict[str, QLabel] = {}
+        self._ops_item_buttons: dict[str, QPushButton] = {}
+        self._ops_catalog_scroll_pos: int = 0
         self._pending_tasks: list[QRunnable] = []
 
         # Dedicated Noise preview state (stable seed per preview session; never accumulates)
@@ -491,6 +514,7 @@ class EditorStudioPage(QWidget):
         self._register_editor_shortcuts()
         self._sync_ui_state()
         self._populate_operation_params(self._current_tool_id)
+        self._sync_op_compatibility_ui()
         self._sync_noise_ui_metadata()
 
     # ------------------------------------------------------------------
@@ -843,7 +867,7 @@ class EditorStudioPage(QWidget):
         layout.setContentsMargins(4, 8, 4, 12)
         layout.setSpacing(8)
 
-        self.tool_props_stack = QStackedWidget()
+        self.tool_props_stack = _AdaptiveStackedWidget()
 
         # ---- Stack 0: Move / Pan Overview ----
         pan_card = QFrame()
@@ -1225,44 +1249,88 @@ class EditorStudioPage(QWidget):
     def _build_noise_tool_page(self) -> QFrame:
         card = QFrame()
         card.setObjectName("MatrixCell")
+        card.setMinimumWidth(0)
         n_lay = QVBoxLayout(card)
-        n_lay.setContentsMargins(10, 10, 10, 10)
-        n_lay.setSpacing(8)
+        n_lay.setContentsMargins(9, 8, 9, 8)
+        n_lay.setSpacing(6)
 
+        # ---- 1. Header ----
         top_row = QHBoxLayout()
+        top_row.setSpacing(6)
         hdr = QLabel("NOISE SYNTHESIS")
         hdr.setObjectName("CategoryHeader")
         hdr.setStyleSheet("padding: 0px;")
         top_row.addWidget(hdr)
         top_row.addStretch(1)
+
         self.noise_model_badge = QLabel("Gaussian")
         self.noise_model_badge.setObjectName("ActiveBadge")
+        self.noise_model_badge.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         top_row.addWidget(self.noise_model_badge)
         n_lay.addLayout(top_row)
 
-        n_lay.addWidget(QLabel("Noise Model:"))
+        # ---- 2. Model Selector & Clean Formula Card ----
+        model_card = QFrame()
+        model_card.setObjectName("InspectorSubCard")
+        model_card.setMinimumWidth(0)
+        mc_lay = QVBoxLayout(model_card)
+        mc_lay.setContentsMargins(8, 6, 8, 6)
+        mc_lay.setSpacing(5)
+
+        m_row = QHBoxLayout()
+        m_row.setSpacing(8)
+        m_lbl = QLabel("MODEL")
+        m_lbl.setObjectName("CategoryHeader")
+        m_lbl.setStyleSheet("padding: 0px;")
+        m_row.addWidget(m_lbl)
+
         self.noise_type_combo = QComboBox()
         self.noise_type_combo.setMinimumWidth(0)
+        self.noise_type_combo.setAccessibleName("Noise Model")
         self.noise_type_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.noise_type_combo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         for nt in NOISE_TYPES:
             self.noise_type_combo.addItem(NOISE_MODEL_SPECS[nt]["title"].replace(" Noise", ""), nt)
         self.noise_type_combo.currentIndexChanged.connect(self._on_noise_type_changed)
-        n_lay.addWidget(self.noise_type_combo)
+        m_row.addWidget(self.noise_type_combo, stretch=1)
+        mc_lay.addLayout(m_row)
 
         formula_box = QFrame()
         formula_box.setObjectName("FormulaBox")
-        formula_box.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+        formula_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         fb_lay = QVBoxLayout(formula_box)
-        fb_lay.setContentsMargins(8, 7, 8, 7)
+        fb_lay.setContentsMargins(8, 5, 8, 5)
         fb_lay.setSpacing(2)
+
         self.noise_formula_label = QLabel("")
         self.noise_formula_label.setObjectName("MonoValue")
         self.noise_formula_label.setWordWrap(True)
         self.noise_formula_label.setMinimumWidth(0)
-        self.noise_formula_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
+        self.noise_formula_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         fb_lay.addWidget(self.noise_formula_label)
-        n_lay.addWidget(formula_box)
+
+        self.noise_units_label = QLabel("")
+        self.noise_units_label.setObjectName("MutedText")
+        self.noise_units_label.setWordWrap(True)
+        self.noise_units_label.setMinimumWidth(0)
+        self.noise_units_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.noise_units_label.setStyleSheet(f"font-size: 11px; color: {PALETTE['text_secondary']};")
+        fb_lay.addWidget(self.noise_units_label)
+        mc_lay.addWidget(formula_box)
+        n_lay.addWidget(model_card)
+
+        # ---- 3. Model Parameters Card ----
+        params_card = QFrame()
+        params_card.setObjectName("InspectorSubCard")
+        params_card.setMinimumWidth(0)
+        pc_lay = QVBoxLayout(params_card)
+        pc_lay.setContentsMargins(8, 6, 8, 6)
+        pc_lay.setSpacing(5)
+
+        p_hdr = QLabel("PARAMETERS")
+        p_hdr.setObjectName("CategoryHeader")
+        p_hdr.setStyleSheet("padding: 0px;")
+        pc_lay.addWidget(p_hdr)
 
         def _mk_slider_spin(
             label_text: str,
@@ -1277,23 +1345,33 @@ class EditorStudioPage(QWidget):
             wrap = QWidget()
             wl = QVBoxLayout(wrap)
             wl.setContentsMargins(0, 0, 0, 0)
-            wl.setSpacing(3)
+            wl.setSpacing(4)
 
             row = QHBoxLayout()
-            row.setSpacing(6)
+            row.setSpacing(8)
+            lbl_col = QVBoxLayout()
+            lbl_col.setSpacing(0)
             lbl = QLabel(label_text)
+            lbl.setStyleSheet("font-weight: 600;")
             lbl.setToolTip(tooltip)
-            row.addWidget(lbl, stretch=1)
+            range_lbl = QLabel(f"[{s_min / scale:.{decimals}f} .. {s_max / scale:.{decimals}f}]")
+            range_lbl.setObjectName("MutedText")
+            range_lbl.setStyleSheet(f"font-size: 10.5px; color: {PALETTE['text_muted']};")
+            lbl_col.addWidget(lbl)
+            lbl_col.addWidget(range_lbl)
+            row.addLayout(lbl_col, stretch=1)
 
             spin = QDoubleSpinBox()
             spin.setRange(s_min / scale, s_max / scale)
             spin.setDecimals(decimals)
             spin.setSingleStep(step)
             spin.setValue(s_val / scale)
+            spin.setAlignment(Qt.AlignmentFlag.AlignRight)
             spin.setMinimumWidth(0)
-            spin.setFixedWidth(78)
+            spin.setFixedWidth(84)
             spin.setToolTip(tooltip)
-            row.addWidget(spin)
+            spin.setAccessibleName(label_text)
+            row.addWidget(spin, alignment=Qt.AlignmentFlag.AlignVCenter)
             wl.addLayout(row)
 
             slider = QSlider(Qt.Orientation.Horizontal)
@@ -1301,6 +1379,7 @@ class EditorStudioPage(QWidget):
             slider.setRange(s_min, s_max)
             slider.setValue(s_val)
             slider.setToolTip(tooltip)
+            slider.setAccessibleName(f"{label_text} Slider")
             wl.addWidget(slider)
 
             slider.valueChanged.connect(
@@ -1311,13 +1390,13 @@ class EditorStudioPage(QWidget):
             )
             return wrap, slider, spin
 
-        self.noise_params_stack = QStackedWidget()
+        self.noise_params_stack = _AdaptiveStackedWidget()
 
         # Page 0: Gaussian Noise (Mean mu, Std Dev sigma)
         p_gauss = QWidget()
         pg_lay = QVBoxLayout(p_gauss)
         pg_lay.setContentsMargins(0, 0, 0, 0)
-        pg_lay.setSpacing(6)
+        pg_lay.setSpacing(10)
         w_gm, self.noise_gauss_mean_slider, self.noise_gauss_mean_spin = _mk_slider_spin(
             "Mean (mu)", -100, 100, 0, 1.0, 1, 1.0,
             "Gaussian mean shift mu in intensity units [-100..+100].",
@@ -1328,14 +1407,13 @@ class EditorStudioPage(QWidget):
         )
         pg_lay.addWidget(w_gm)
         pg_lay.addWidget(w_gs)
-        pg_lay.addStretch(1)
         self.noise_params_stack.addWidget(p_gauss)
 
         # Page 1: Salt & Pepper Noise (Density, Salt Ratio)
         p_sp = QWidget()
         psp_lay = QVBoxLayout(p_sp)
         psp_lay.setContentsMargins(0, 0, 0, 0)
-        psp_lay.setSpacing(6)
+        psp_lay.setSpacing(10)
         w_spd, self.noise_sp_density_slider, self.noise_sp_density_spin = _mk_slider_spin(
             "Noise Density", 0, 100, 5, 100.0, 2, 0.01,
             "Total fraction of pixels replaced with salt or pepper impulses [0.00..1.00].",
@@ -1346,14 +1424,13 @@ class EditorStudioPage(QWidget):
         )
         psp_lay.addWidget(w_spd)
         psp_lay.addWidget(w_spr)
-        psp_lay.addStretch(1)
         self.noise_params_stack.addWidget(p_sp)
 
         # Page 2: Uniform Noise (Min a, Max b with a <= b)
         p_uni = QWidget()
         pu_lay = QVBoxLayout(p_uni)
         pu_lay.setContentsMargins(0, 0, 0, 0)
-        pu_lay.setSpacing(6)
+        pu_lay.setSpacing(10)
         w_ul, self.noise_uni_low_slider, self.noise_uni_low_spin = _mk_slider_spin(
             "Min Amplitude (a)", -255, 255, -25, 1.0, 1, 1.0,
             "Lower uniform noise bound a (must satisfy a <= b).",
@@ -1366,80 +1443,114 @@ class EditorStudioPage(QWidget):
         self.noise_uni_high_spin.valueChanged.connect(self._enforce_uniform_high_ge_low)
         pu_lay.addWidget(w_ul)
         pu_lay.addWidget(w_uh)
-        pu_lay.addStretch(1)
         self.noise_params_stack.addWidget(p_uni)
 
         # Page 3: Speckle Noise (Multiplicative sigma)
         p_spk = QWidget()
         pspk_lay = QVBoxLayout(p_spk)
         pspk_lay.setContentsMargins(0, 0, 0, 0)
-        pspk_lay.setSpacing(6)
+        pspk_lay.setSpacing(10)
         w_ss, self.noise_speckle_sigma_slider, self.noise_speckle_sigma_spin = _mk_slider_spin(
             "Std Dev (sigma)", 0, 200, 20, 100.0, 2, 0.05,
             "Dimensionless multiplicative Gaussian standard deviation sigma [0.00..2.00].",
         )
         pspk_lay.addWidget(w_ss)
-        pspk_lay.addStretch(1)
         self.noise_params_stack.addWidget(p_spk)
 
-        n_lay.addWidget(self.noise_params_stack)
+        pc_lay.addWidget(self.noise_params_stack)
+        n_lay.addWidget(params_card)
 
-        self.noise_units_label = QLabel("")
-        self.noise_units_label.setObjectName("MutedText")
-        self.noise_units_label.setWordWrap(True)
-        n_lay.addWidget(self.noise_units_label)
+        # ---- 4. Unified Random Sampling & Seed Card ----
+        seed_card = QFrame()
+        seed_card.setObjectName("InspectorSubCard")
+        seed_card.setMinimumWidth(0)
+        sc_lay = QVBoxLayout(seed_card)
+        sc_lay.setContentsMargins(8, 6, 8, 6)
+        sc_lay.setSpacing(5)
 
-        seed_row = QHBoxLayout()
-        seed_row.setSpacing(6)
-        self.noise_fixed_seed_chk = QCheckBox("Seed:")
+        seed_top = QHBoxLayout()
+        seed_top.setSpacing(6)
+        s_hdr = QLabel("RANDOM SAMPLING")
+        s_hdr.setObjectName("CategoryHeader")
+        s_hdr.setStyleSheet("padding: 0px;")
+        seed_top.addWidget(s_hdr)
+        seed_top.addStretch(1)
+        self.noise_fixed_seed_chk = QCheckBox("Lock Seed")
         self.noise_fixed_seed_chk.setToolTip("Lock explicit RNG seed for reproducible noise sampling.")
         self.noise_fixed_seed_chk.toggled.connect(self._on_noise_fixed_seed_toggled)
+        seed_top.addWidget(self.noise_fixed_seed_chk)
+        sc_lay.addLayout(seed_top)
+
+        seed_ctrl = QHBoxLayout()
+        seed_ctrl.setSpacing(6)
         self.noise_seed_spin = QSpinBox()
         self.noise_seed_spin.setRange(0, 2_147_483_646)
         self.noise_seed_spin.setValue(self._noise_preview_seed)
         self.noise_seed_spin.setEnabled(False)
+        self.noise_seed_spin.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.noise_seed_spin.setMinimumWidth(0)
         self.noise_seed_spin.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.noise_seed_spin.setToolTip("Active seed value passed to numpy.random.default_rng.")
+        self.noise_seed_spin.setAccessibleName("Noise RNG Seed")
         self.noise_seed_spin.valueChanged.connect(self._on_noise_seed_edited)
-        seed_row.addWidget(self.noise_fixed_seed_chk)
-        seed_row.addWidget(self.noise_seed_spin, stretch=1)
-        n_lay.addLayout(seed_row)
+        seed_ctrl.addWidget(self.noise_seed_spin, stretch=3)
 
-        self.btn_noise_resample = QPushButton("New Random Sample")
+        self.btn_noise_resample = QPushButton("New Sample")
         self.btn_noise_resample.setProperty("variant", "compact")
         self.btn_noise_resample.setIcon(make_icon("noise", PALETTE["text_primary"], 13))
+        self.btn_noise_resample.setMinimumWidth(0)
+        self.btn_noise_resample.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.btn_noise_resample.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_noise_resample.setToolTip("Generate a fresh random noise sample while keeping parameters.")
         self.btn_noise_resample.clicked.connect(self.resample_noise)
-        n_lay.addWidget(self.btn_noise_resample)
+        seed_ctrl.addWidget(self.btn_noise_resample, stretch=2)
+        sc_lay.addLayout(seed_ctrl)
+        n_lay.addWidget(seed_card)
+
+        # ---- 5. Live Preview & Processing Scope Card ----
+        scope_card = QFrame()
+        scope_card.setObjectName("InspectorSubCard")
+        scope_card.setMinimumWidth(0)
+        scp_lay = QVBoxLayout(scope_card)
+        scp_lay.setContentsMargins(8, 5, 8, 5)
+        scp_lay.setSpacing(4)
 
         self.noise_live_preview_chk = QCheckBox("Live Preview")
         self.noise_live_preview_chk.setChecked(True)
         self.noise_live_preview_chk.toggled.connect(self._on_noise_live_toggled)
-        n_lay.addWidget(self.noise_live_preview_chk)
+        scp_lay.addWidget(self.noise_live_preview_chk)
 
-        self.noise_scope_label = QLabel("Scope: Entire Image")
+        self.noise_scope_label = QLabel("Scope: Entire Image (alpha preserved)")
         self.noise_scope_label.setObjectName("MutedText")
         self.noise_scope_label.setWordWrap(True)
-        n_lay.addWidget(self.noise_scope_label)
+        self.noise_scope_label.setMinimumWidth(0)
+        self.noise_scope_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        scp_lay.addWidget(self.noise_scope_label)
+        n_lay.addWidget(scope_card)
 
+        # ---- 6. Action Controls ----
         act_grid = QGridLayout()
         act_grid.setSpacing(6)
         self.btn_noise_preview = QPushButton("Preview")
         self.btn_noise_preview.setProperty("variant", "compact")
         self.btn_noise_preview.setIcon(make_icon("play", PALETTE["text_primary"], 13))
+        self.btn_noise_preview.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_noise_preview.clicked.connect(lambda: self.preview_noise())
 
         self.btn_noise_apply = QPushButton("Apply Noise")
         self.btn_noise_apply.setProperty("variant", "primary")
         self.btn_noise_apply.setIcon(make_icon("check", PALETTE["accent_primary_text"], 13))
+        self.btn_noise_apply.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_noise_apply.clicked.connect(self.apply_noise)
 
         self.btn_noise_cancel = QPushButton("Cancel Preview")
         self.btn_noise_cancel.setProperty("variant", "compact")
+        self.btn_noise_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_noise_cancel.clicked.connect(self.cancel_noise_preview)
 
-        self.btn_noise_reset = QPushButton("Reset")
+        self.btn_noise_reset = QPushButton("Reset Defaults")
         self.btn_noise_reset.setProperty("variant", "compact")
+        self.btn_noise_reset.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_noise_reset.clicked.connect(self.reset_noise_controls)
 
         for b in (
@@ -1606,16 +1717,25 @@ class EditorStudioPage(QWidget):
         container = QWidget()
         layout = QVBoxLayout(container)
         layout.setContentsMargins(6, 8, 6, 12)
-        layout.setSpacing(7)
+        layout.setSpacing(8)
 
-        # ---- 1. Compact Header ----
+        self.ops_view_stack = _AdaptiveStackedWidget()
+
+        # ==============================================================
+        # VIEW 0: Dashboard-Style 9-Category Expandable Catalog + Search
+        # ==============================================================
+        self.ops_catalog_page = QWidget()
+        cat_root = QVBoxLayout(self.ops_catalog_page)
+        cat_root.setContentsMargins(0, 0, 0, 0)
+        cat_root.setSpacing(8)
+
         hdr_row = QHBoxLayout()
         hdr_row.setSpacing(6)
         hdr_col = QVBoxLayout()
         hdr_col.setSpacing(1)
         hdr = QLabel("PixelLab Ops")
         hdr.setObjectName("SectionTitle")
-        sub_hdr = QLabel("25 Classic Operations")
+        sub_hdr = QLabel("25 Classic Operations · 9 Categories")
         sub_hdr.setObjectName("MutedText")
         hdr_col.addWidget(hdr)
         hdr_col.addWidget(sub_hdr)
@@ -1624,53 +1744,156 @@ class EditorStudioPage(QWidget):
         self.op_match_label.setObjectName("StatusPill")
         self.op_match_label.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         hdr_row.addWidget(self.op_match_label, alignment=Qt.AlignmentFlag.AlignTop)
-        layout.addLayout(hdr_row)
+        cat_root.addLayout(hdr_row)
 
-        # ---- 2. Search + Category + Synchronized Operation Selector ----
         self.op_search_input = QLineEdit()
         self.op_search_input.setObjectName("PaletteSearch")
-        self.op_search_input.setPlaceholderText("Search operations...")
+        self.op_search_input.setPlaceholderText("Search operations or categories...")
+        self.op_search_input.setAccessibleName("Search Editor Operations")
         self.op_search_input.setClearButtonEnabled(True)
         self.op_search_input.textChanged.connect(self._on_op_search_changed)
-        layout.addWidget(self.op_search_input)
+        cat_root.addWidget(self.op_search_input)
 
-        grouped = list_operations_by_category()
-        self.op_category_combo = QComboBox()
-        self.op_category_combo.setMinimumWidth(0)
-        self.op_category_combo.addItem("All Categories (25)", "ALL")
-        for cat in EDITOR_CATEGORY_ORDER:
-            count = len(grouped.get(cat, []))
-            self.op_category_combo.addItem(f"{cat} ({count})", cat)
-        self.op_category_combo.currentIndexChanged.connect(self._on_op_category_changed)
-        layout.addWidget(self.op_category_combo)
+        self._ops_accordion_layout = QVBoxLayout()
+        self._ops_accordion_layout.setContentsMargins(0, 0, 0, 0)
+        self._ops_accordion_layout.setSpacing(6)
 
-        self.op_combo = QComboBox()
-        self.op_combo.setMinimumWidth(0)
-        self.op_combo.currentIndexChanged.connect(self._on_op_selected)
-        layout.addWidget(self.op_combo)
+        self._ops_cat_expanded.clear()
+        self._ops_cat_defaults.clear()
+        self._ops_category_frames.clear()
+        self._ops_category_buttons.clear()
+        self._ops_category_bodies.clear()
+        self._ops_cat_empty_labels.clear()
+        self._ops_item_buttons.clear()
 
-        self.op_list = QListWidget()
-        self.op_list.setObjectName("OpsList")
-        self.op_list.setFixedHeight(104)
-        self.op_list.itemClicked.connect(self._on_op_list_item_clicked)
-        layout.addWidget(self.op_list)
+        for group, ops in list_operations_by_dashboard_category():
+            total_in_cat = len(ops)
+            expanded_default = total_in_cat > 0
+            self._ops_cat_expanded[group.key] = expanded_default
+            self._ops_cat_defaults[group.key] = expanded_default
 
-        layout.addWidget(self._hsep())
+            grp_frame = QFrame()
+            grp_frame.setObjectName("OpsCategoryGroup")
+            gf_lay = QVBoxLayout(grp_frame)
+            gf_lay.setContentsMargins(4, 4, 4, 5)
+            gf_lay.setSpacing(3)
 
-        # ---- 3. Concise Selected Operation Summary + Collapsible Formula ----
+            arrow = "▾" if expanded_default else "▸"
+            cat_btn = QPushButton(f"{arrow}  {group.title} ({total_in_cat})")
+            cat_btn.setProperty("variant", "ops_cat_header")
+            cat_btn.setIcon(make_icon(group.icon, PALETTE["accent_primary"], 14))
+            cat_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            cat_btn.setToolTip(f"{group.title}: {group.description}")
+            cat_btn.setAccessibleName(f"{group.title} ({total_in_cat})")
+            cat_btn.clicked.connect(lambda _c=False, ck=group.key: self.toggle_ops_category(ck))
+            gf_lay.addWidget(cat_btn)
+
+            body = QWidget()
+            b_lay = QVBoxLayout(body)
+            b_lay.setContentsMargins(6, 2, 4, 3)
+            b_lay.setSpacing(2)
+
+            if total_in_cat > 0:
+                for spec in ops:
+                    op_btn = QPushButton(spec.title.replace("&", "&&"))
+                    op_btn.setProperty("variant", "ops_item")
+                    op_btn.setProperty("active", "true" if spec.tool_id == self._current_tool_id else "false")
+                    op_btn.setIcon(make_icon("chevron_right", PALETTE["text_muted"], 11))
+                    op_btn.setMinimumWidth(0)
+                    op_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+                    op_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                    op_btn.setToolTip(f"{spec.title} [{spec.capability.badge_label}] — {spec.summary}")
+                    op_btn.setAccessibleName(f"{spec.title} ({group.title})")
+                    op_btn.clicked.connect(
+                        lambda _c=False, tid=spec.tool_id: self.open_operation_detail(tid)
+                    )
+                    b_lay.addWidget(op_btn)
+                    self._ops_item_buttons[spec.tool_id] = op_btn
+            else:
+                empty_lbl = QLabel("Available in Dashboard workspace (0 Editor integrations)")
+                empty_lbl.setObjectName("MutedText")
+                empty_lbl.setWordWrap(True)
+                empty_lbl.setMinimumWidth(0)
+                empty_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+                empty_lbl.setStyleSheet(f"font-size: 11px; color: {PALETTE['text_muted']}; padding: 3px 6px;")
+                b_lay.addWidget(empty_lbl)
+                self._ops_cat_empty_labels[group.key] = empty_lbl
+
+            body.setVisible(expanded_default)
+            gf_lay.addWidget(body)
+
+            self._ops_category_frames[group.key] = grp_frame
+            self._ops_category_buttons[group.key] = cat_btn
+            self._ops_category_bodies[group.key] = body
+            self._ops_accordion_layout.addWidget(grp_frame)
+
+        cat_root.addLayout(self._ops_accordion_layout)
+
+        self.ops_empty_search_card = QFrame()
+        self.ops_empty_search_card.setObjectName("InspectorSubCard")
+        es_lay = QVBoxLayout(self.ops_empty_search_card)
+        es_lay.setContentsMargins(12, 12, 12, 12)
+        es_lay.setSpacing(8)
+        es_lbl = QLabel("No matching Editor operations found across any category.")
+        es_lbl.setObjectName("MutedText")
+        es_lbl.setWordWrap(True)
+        es_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        es_lay.addWidget(es_lbl)
+        self.btn_ops_clear_search = QPushButton("Clear Search")
+        self.btn_ops_clear_search.setProperty("variant", "compact")
+        self.btn_ops_clear_search.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_ops_clear_search.clicked.connect(self.op_search_input.clear)
+        es_lay.addWidget(self.btn_ops_clear_search)
+        self.ops_empty_search_card.hide()
+        cat_root.addWidget(self.ops_empty_search_card)
+        cat_root.addStretch(1)
+
+        self.ops_view_stack.addWidget(self.ops_catalog_page)
+
+        # ==============================================================
+        # VIEW 1: Selected Operation Configuration & Execution View
+        # ==============================================================
+        self.ops_detail_page = QWidget()
+        det_lay = QVBoxLayout(self.ops_detail_page)
+        det_lay.setContentsMargins(0, 0, 0, 0)
+        det_lay.setSpacing(8)
+
+        nav_bar = QHBoxLayout()
+        nav_bar.setSpacing(6)
+        self.btn_back_to_ops = QPushButton("← Back to Operations")
+        self.btn_back_to_ops.setProperty("variant", "back_nav")
+        self.btn_back_to_ops.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_back_to_ops.setToolTip("Return to the categorized PixelLab Ops list without losing filter state")
+        self.btn_back_to_ops.setAccessibleName("Back to Operations")
+        self.btn_back_to_ops.clicked.connect(self.show_operations_catalog)
+        nav_bar.addWidget(self.btn_back_to_ops)
+        nav_bar.addStretch(1)
+        self.op_detail_category_label = QLabel("Smoothing Filters")
+        self.op_detail_category_label.setObjectName("StatusPill")
+        self.op_detail_category_label.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        nav_bar.addWidget(self.op_detail_category_label)
+        det_lay.addLayout(nav_bar)
+
+        # Operation Header & Formula Card
+        info_card = QFrame()
+        info_card.setObjectName("InspectorSubCard")
+        ic_lay = QVBoxLayout(info_card)
+        ic_lay.setContentsMargins(10, 9, 10, 9)
+        ic_lay.setSpacing(7)
+
         self.op_selected_title = QLabel("")
         self.op_selected_title.setObjectName("SectionTitle")
         self.op_selected_title.setWordWrap(True)
         self.op_selected_title.setMinimumWidth(0)
-        self.op_selected_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
-        layout.addWidget(self.op_selected_title)
+        self.op_selected_title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        ic_lay.addWidget(self.op_selected_title)
 
         self.op_summary_label = QLabel("")
         self.op_summary_label.setObjectName("MutedText")
         self.op_summary_label.setWordWrap(True)
         self.op_summary_label.setMinimumWidth(0)
-        self.op_summary_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
-        layout.addWidget(self.op_summary_label)
+        self.op_summary_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        ic_lay.addWidget(self.op_summary_label)
 
         badge_row = QHBoxLayout()
         badge_row.setSpacing(5)
@@ -1681,47 +1904,86 @@ class EditorStudioPage(QWidget):
         self.op_sel_badge.setObjectName("SelBadgeOk")
         badge_row.addWidget(self.op_sel_badge)
         badge_row.addStretch(1)
-        layout.addLayout(badge_row)
+        ic_lay.addLayout(badge_row)
 
         self.op_source_badge = QLabel("Source")
         self.op_source_badge.setObjectName("SourceBadge")
         self.op_source_badge.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
-        layout.addWidget(self.op_source_badge)
+        ic_lay.addWidget(self.op_source_badge)
 
         self.btn_toggle_op_details = QPushButton("Formula && Kernel Details ▸")
         self.btn_toggle_op_details.setProperty("variant", "ghost")
         self.btn_toggle_op_details.setCheckable(True)
+        self.btn_toggle_op_details.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_toggle_op_details.toggled.connect(self._on_op_details_toggled)
-        layout.addWidget(self.btn_toggle_op_details)
+        ic_lay.addWidget(self.btn_toggle_op_details)
 
         self.op_details_box = QFrame()
         self.op_details_box.setObjectName("FormulaBox")
         db_lay = QVBoxLayout(self.op_details_box)
-        db_lay.setContentsMargins(8, 6, 8, 6)
+        db_lay.setContentsMargins(9, 7, 9, 7)
         db_lay.setSpacing(0)
         self.op_details_label = QLabel("")
         self.op_details_label.setObjectName("MonoValue")
         self.op_details_label.setWordWrap(True)
+        self.op_details_label.setMinimumWidth(0)
         self.op_details_label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        self.op_details_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+        self.op_details_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         db_lay.addWidget(self.op_details_label)
         self.op_details_box.hide()
-        layout.addWidget(self.op_details_box)
+        ic_lay.addWidget(self.op_details_box)
 
         self.op_notice_label = QLabel("")
         self.op_notice_label.setObjectName("ConversionNotice")
         self.op_notice_label.setWordWrap(True)
-        self.op_notice_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+        self.op_notice_label.setMinimumWidth(0)
+        self.op_notice_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.op_notice_label.hide()
-        layout.addWidget(self.op_notice_label)
+        ic_lay.addWidget(self.op_notice_label)
+        det_lay.addWidget(info_card)
 
-        layout.addWidget(self._hsep())
+        # Parameters Card
+        params_card = QFrame()
+        params_card.setObjectName("InspectorSubCard")
+        pm_lay = QVBoxLayout(params_card)
+        pm_lay.setContentsMargins(10, 9, 10, 9)
+        pm_lay.setSpacing(7)
 
-        # ---- 4. Compact Processing Scope ----
+        p_hdr_row = QHBoxLayout()
+        p_hdr = QLabel("PARAMETERS")
+        p_hdr.setObjectName("CategoryHeader")
+        p_hdr.setStyleSheet("padding: 0px;")
+        p_hdr_row.addWidget(p_hdr)
+        p_hdr_row.addStretch(1)
+        self.btn_op_reset_params = QPushButton("Reset")
+        self.btn_op_reset_params.setProperty("variant", "compact")
+        self.btn_op_reset_params.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_op_reset_params.setToolTip("Restore default parameter values for this operation.")
+        self.btn_op_reset_params.clicked.connect(self.reset_operation_params)
+        p_hdr_row.addWidget(self.btn_op_reset_params)
+        pm_lay.addLayout(p_hdr_row)
+
+        self.op_params_layout = QVBoxLayout()
+        self.op_params_layout.setSpacing(7)
+        pm_lay.addLayout(self.op_params_layout)
+
+        self.op_auto_preview_chk = QCheckBox("Auto Preview on parameter change")
+        self.op_auto_preview_chk.setChecked(False)
+        self.op_auto_preview_chk.setToolTip("Automatically run a non-destructive preview when parameters change.")
+        pm_lay.addWidget(self.op_auto_preview_chk)
+        det_lay.addWidget(params_card)
+
+        # Processing Scope Card
+        scope_card = QFrame()
+        scope_card.setObjectName("InspectorSubCard")
+        sc_lay = QVBoxLayout(scope_card)
+        sc_lay.setContentsMargins(10, 9, 10, 9)
+        sc_lay.setSpacing(6)
+
         sc_hdr = QLabel("PROCESSING SCOPE")
         sc_hdr.setObjectName("CategoryHeader")
         sc_hdr.setStyleSheet("padding: 0px;")
-        layout.addWidget(sc_hdr)
+        sc_lay.addWidget(sc_hdr)
 
         scope_row = QHBoxLayout()
         scope_row.setSpacing(10)
@@ -1734,54 +1996,36 @@ class EditorStudioPage(QWidget):
         scope_row.addWidget(self.scope_full_radio)
         scope_row.addWidget(self.scope_sel_radio)
         scope_row.addStretch(1)
-        layout.addLayout(scope_row)
+        sc_lay.addLayout(scope_row)
 
         self.op_scope_hint = QLabel("")
         self.op_scope_hint.setObjectName("MutedText")
         self.op_scope_hint.setWordWrap(True)
-        layout.addWidget(self.op_scope_hint)
+        self.op_scope_hint.setMinimumWidth(0)
+        self.op_scope_hint.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        sc_lay.addWidget(self.op_scope_hint)
+        det_lay.addWidget(scope_card)
 
-        layout.addWidget(self._hsep())
-
-        # ---- 5. Dynamic Parameters + Clean Actions ----
-        p_hdr_row = QHBoxLayout()
-        p_hdr = QLabel("PARAMETERS")
-        p_hdr.setObjectName("CategoryHeader")
-        p_hdr.setStyleSheet("padding: 0px;")
-        p_hdr_row.addWidget(p_hdr)
-        p_hdr_row.addStretch(1)
-        self.btn_op_reset_params = QPushButton("Reset")
-        self.btn_op_reset_params.setProperty("variant", "compact")
-        self.btn_op_reset_params.setToolTip("Restore default parameter values for this operation.")
-        self.btn_op_reset_params.clicked.connect(self.reset_operation_params)
-        p_hdr_row.addWidget(self.btn_op_reset_params)
-        layout.addLayout(p_hdr_row)
-
-        self.op_params_layout = QVBoxLayout()
-        self.op_params_layout.setSpacing(6)
-        layout.addLayout(self.op_params_layout)
-
-        self.op_auto_preview_chk = QCheckBox("Auto Preview on parameter change")
-        self.op_auto_preview_chk.setChecked(False)
-        self.op_auto_preview_chk.setToolTip("Automatically run a non-destructive preview when parameters change.")
-        layout.addWidget(self.op_auto_preview_chk)
-
+        # Actions & Diagnostics
         act_row = QHBoxLayout()
         act_row.setSpacing(6)
         self.btn_op_preview = QPushButton("Preview")
         self.btn_op_preview.setProperty("variant", "compact")
         self.btn_op_preview.setIcon(make_icon("play", PALETTE["text_primary"], 13))
+        self.btn_op_preview.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_op_preview.setToolTip("Run a non-destructive preview of the selected operation.")
         self.btn_op_preview.clicked.connect(self._on_btn_op_preview)
 
         self.btn_op_apply = QPushButton("Apply")
         self.btn_op_apply.setProperty("variant", "primary")
         self.btn_op_apply.setIcon(make_icon("check", PALETTE["accent_primary_text"], 13))
+        self.btn_op_apply.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_op_apply.setToolTip("Commit operation output into Editor History.")
         self.btn_op_apply.clicked.connect(self._on_btn_op_apply)
 
         self.btn_op_cancel = QPushButton("Cancel")
         self.btn_op_cancel.setProperty("variant", "compact")
+        self.btn_op_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_op_cancel.setToolTip("Discard active uncommitted preview.")
         self.btn_op_cancel.clicked.connect(self.cancel_preview)
 
@@ -1789,22 +2033,29 @@ class EditorStudioPage(QWidget):
             b.setMinimumWidth(0)
             b.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             act_row.addWidget(b, stretch=1)
-        layout.addLayout(act_row)
+        det_lay.addLayout(act_row)
 
         diag_box = QFrame()
         diag_box.setObjectName("DiagRow")
         d_lay = QVBoxLayout(diag_box)
-        d_lay.setContentsMargins(8, 6, 8, 6)
+        d_lay.setContentsMargins(9, 7, 9, 7)
         d_lay.setSpacing(0)
-        self.op_diag_label = QLabel("Select an operation and click Preview or Apply.")
+        self.op_diag_label = QLabel("Configure parameters and click Preview or Apply.")
         self.op_diag_label.setObjectName("MonoValue")
         self.op_diag_label.setWordWrap(True)
+        self.op_diag_label.setMinimumWidth(0)
+        self.op_diag_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         d_lay.addWidget(self.op_diag_label)
-        layout.addWidget(diag_box)
-        layout.addStretch(1)
+        det_lay.addWidget(diag_box)
+        det_lay.addStretch(1)
 
-        self._populate_op_combo("ALL", select_tool_id="traditional_filter")
-        return self._wrap_tab_scroll(container)
+        self.ops_view_stack.addWidget(self.ops_detail_page)
+        self.ops_view_stack.setCurrentIndex(0)
+
+        layout.addWidget(self.ops_view_stack)
+        self.ops_tab_scroll = self._wrap_tab_scroll(container)
+        self.ops_catalog_scroll = self.ops_tab_scroll
+        return self.ops_tab_scroll
 
     def _build_history_tab(self) -> QScrollArea:
         container = QWidget()
@@ -1844,8 +2095,9 @@ class EditorStudioPage(QWidget):
         self.btn_hist_redo = QPushButton("Redo")
         self.btn_hist_redo.setProperty("variant", "compact")
         self.btn_hist_redo.clicked.connect(self.redo)
-        self.btn_hist_reset = QPushButton("Reset Original")
+        self.btn_hist_reset = QPushButton("Reset")
         self.btn_hist_reset.setProperty("variant", "compact")
+        self.btn_hist_reset.setToolTip("Reset working image back to original uploaded image")
         self.btn_hist_reset.clicked.connect(self.reset_all)
         for b in (self.btn_hist_undo, self.btn_hist_redo, self.btn_hist_reset):
             b.setMinimumWidth(0)
@@ -2988,76 +3240,96 @@ class EditorStudioPage(QWidget):
     # ------------------------------------------------------------------
     # Existing 25 PixelLab Operations Browser & Async Execution
     # ------------------------------------------------------------------
-    def _populate_op_list_and_combo(
-        self,
-        ops: list[Any],
-        select_tool_id: str | None = None,
-    ) -> None:
-        target_id = select_tool_id or self._current_tool_id
-        self.op_combo.blockSignals(True)
-        self.op_list.blockSignals(True)
-        self.op_combo.clear()
-        self.op_list.clear()
-        for spec in ops:
-            self.op_combo.addItem(spec.title, spec.tool_id)
-            item = QListWidgetItem(spec.title)
-            item.setData(Qt.ItemDataRole.UserRole, spec.tool_id)
-            item.setToolTip(f"{spec.category} — {spec.summary}")
-            self.op_list.addItem(item)
-        if ops:
-            idx = self.op_combo.findData(target_id)
-            chosen_idx = idx if idx >= 0 else 0
-            self.op_combo.setCurrentIndex(chosen_idx)
-            self.op_list.setCurrentRow(chosen_idx)
-        self.op_combo.blockSignals(False)
-        self.op_list.blockSignals(False)
-        if self.op_combo.count() > 0:
-            self._on_op_selected()
-
-    def _on_op_search_changed(self, query: str) -> None:
-        q = query.strip()
-        if not q:
-            cat = str(self.op_category_combo.currentData() or "ALL")
-            self._populate_op_combo(cat, select_tool_id=self._current_tool_id)
+    def _sync_ops_category_header(self, category_key: str, *, expanded: bool, count: int) -> None:
+        btn = self._ops_category_buttons.get(category_key)
+        group = next((g for g in EDITOR_DASHBOARD_CATEGORIES if g.key == category_key), None)
+        if btn is None or group is None:
             return
+        arrow = "▾" if expanded else "▸"
+        btn.setText(f"{arrow}  {group.title} ({count})")
 
-        # Global search across all 25 operations; sync category dropdown to ALL cleanly.
-        all_idx = self.op_category_combo.findData("ALL")
-        if all_idx >= 0 and self.op_category_combo.currentIndex() != all_idx:
-            self.op_category_combo.blockSignals(True)
-            self.op_category_combo.setCurrentIndex(all_idx)
-            self.op_category_combo.blockSignals(False)
-        matches = search_editor_operations(q)
-        self.op_match_label.setText(f"{len(matches)} match" + ("" if len(matches) == 1 else "es"))
-        self._populate_op_list_and_combo(matches, select_tool_id=self._current_tool_id)
-
-    def _populate_op_combo(self, category: str, select_tool_id: str | None = None) -> None:
-        grouped = list_operations_by_category()
-        if category == "ALL":
-            ops = [spec for cat in EDITOR_CATEGORY_ORDER for spec in grouped.get(cat, [])]
-            self.op_match_label.setText("25 ops")
-        else:
-            ops = grouped.get(category, [])
-            self.op_match_label.setText(f"{len(ops)} ops")
-        self._populate_op_list_and_combo(ops, select_tool_id=select_tool_id)
-
-    def _on_op_category_changed(self) -> None:
-        cat = str(self.op_category_combo.currentData() or "ALL")
+    def toggle_ops_category(self, category_key: str) -> None:
+        """Expand or collapse an Ops accordion category while preserving other states."""
+        if category_key not in self._ops_cat_expanded:
+            return
         q = self.op_search_input.text().strip()
         if q:
-            matches = search_editor_operations(q, category=cat)
-            self.op_match_label.setText(f"{len(matches)} match" + ("" if len(matches) == 1 else "es"))
-            self._populate_op_list_and_combo(matches, select_tool_id=self._current_tool_id)
-        else:
-            self._populate_op_combo(cat, select_tool_id=self._current_tool_id)
-
-    def _on_op_list_item_clicked(self, item: QListWidgetItem) -> None:
-        tid = item.data(Qt.ItemDataRole.UserRole)
-        if not tid:
+            body = self._ops_category_bodies[category_key]
+            expanded = not body.isVisible()
+            body.setVisible(expanded)
+            visible_count = sum(
+                1 for spec in next(
+                    (ops for grp, ops in list_operations_by_dashboard_category(q) if grp.key == category_key),
+                    [],
+                )
+            )
+            self._sync_ops_category_header(category_key, expanded=expanded, count=visible_count)
             return
-        idx = self.op_combo.findData(tid)
-        if idx >= 0 and self.op_combo.currentIndex() != idx:
-            self.op_combo.setCurrentIndex(idx)
+
+        expanded = not self._ops_cat_expanded[category_key]
+        self._ops_cat_expanded[category_key] = expanded
+        self._ops_category_bodies[category_key].setVisible(expanded)
+        group = next((g for g in EDITOR_DASHBOARD_CATEGORIES if g.key == category_key), None)
+        self._sync_ops_category_header(
+            category_key,
+            expanded=expanded,
+            count=len(group.tool_ids) if group is not None else 0,
+        )
+
+    def is_ops_category_expanded(self, category_key: str) -> bool:
+        """Return whether the given Ops category accordion body is currently expanded."""
+        body = self._ops_category_bodies.get(category_key)
+        return bool(body is not None and not body.isHidden())
+
+    def visible_ops_tool_ids(self) -> list[str]:
+        """Return currently visible operation IDs in the Ops category accordion."""
+        visible: list[str] = []
+        for group in EDITOR_DASHBOARD_CATEGORIES:
+            frame = self._ops_category_frames.get(group.key)
+            body = self._ops_category_bodies.get(group.key)
+            if frame is None or frame.isHidden() or body is None or body.isHidden():
+                continue
+            for tid in group.tool_ids:
+                btn = self._ops_item_buttons.get(tid)
+                if btn is not None and not btn.isHidden():
+                    visible.append(tid)
+        return visible
+
+    def _apply_ops_catalog_filter(self, query: str) -> None:
+        q = query.strip()
+        grouped = list_operations_by_dashboard_category(q)
+        if not q:
+            self.ops_empty_search_card.hide()
+            self.op_match_label.setText("25 ops")
+            for group, ops in grouped:
+                frame = self._ops_category_frames[group.key]
+                body = self._ops_category_bodies[group.key]
+                expanded = self._ops_cat_expanded.get(group.key, len(ops) > 0)
+                frame.setVisible(True)
+                body.setVisible(expanded)
+                self._sync_ops_category_header(group.key, expanded=expanded, count=len(ops))
+                for spec in ops:
+                    self._ops_item_buttons[spec.tool_id].setVisible(True)
+            return
+
+        total_matches = sum(len(ops) for _, ops in grouped)
+        self.op_match_label.setText(f"{total_matches} match" + ("" if total_matches == 1 else "es"))
+        self.ops_empty_search_card.setVisible(total_matches == 0)
+
+        for group, matched_ops in grouped:
+            frame = self._ops_category_frames[group.key]
+            body = self._ops_category_bodies[group.key]
+            matched_ids = {spec.tool_id for spec in matched_ops}
+            has_match = len(matched_ops) > 0
+            frame.setVisible(has_match)
+            if has_match:
+                body.setVisible(True)
+                self._sync_ops_category_header(group.key, expanded=True, count=len(matched_ops))
+            for tid in group.tool_ids:
+                self._ops_item_buttons[tid].setVisible(tid in matched_ids)
+
+    def _on_op_search_changed(self, query: str) -> None:
+        self._apply_ops_catalog_filter(query)
 
     def _on_op_details_toggled(self, expanded: bool) -> None:
         self.btn_toggle_op_details.setText(
@@ -3065,34 +3337,40 @@ class EditorStudioPage(QWidget):
         )
         self.op_details_box.setVisible(expanded)
 
-    def _on_op_selected(self) -> None:
-        tid = self.op_combo.currentData()
-        if not tid:
-            return
-        self._current_tool_id = str(tid)
-        idx = self.op_combo.currentIndex()
-        if 0 <= idx < self.op_list.count() and self.op_list.currentRow() != idx:
-            self.op_list.blockSignals(True)
-            self.op_list.setCurrentRow(idx)
-            self.op_list.blockSignals(False)
+    def _sync_ops_item_highlights(self) -> None:
+        for tid, btn in self._ops_item_buttons.items():
+            is_act = tid == self._current_tool_id
+            btn.setProperty("active", "true" if is_act else "false")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
+    def open_operation_detail(self, tool_id: str, *, switch_tab: bool = False) -> None:
+        """Open configuration view for one of the 25 operations without auto-executing."""
+        get_editor_operation(tool_id)
+        if self.ops_view_stack.currentIndex() == 0:
+            self._ops_catalog_scroll_pos = self.ops_tab_scroll.verticalScrollBar().value()
+        self._current_tool_id = str(tool_id)
+        self._sync_ops_item_highlights()
         self._populate_operation_params(self._current_tool_id)
         self._sync_op_compatibility_ui()
+        self.ops_view_stack.setCurrentIndex(1)
+        self.ops_tab_scroll.verticalScrollBar().setValue(0)
+        if switch_tab:
+            self.select_tool("ops", switch_tab=True)
+
+    def show_operations_catalog(self) -> None:
+        """Return from Operation Detail view back to the 9-category Ops accordion."""
+        if self.ops_view_stack.currentIndex() == 0:
+            return
+        self.ops_view_stack.setCurrentIndex(0)
+        self._apply_ops_catalog_filter(self.op_search_input.text())
+        saved_scroll = self._ops_catalog_scroll_pos
+        self.ops_tab_scroll.verticalScrollBar().setValue(saved_scroll)
+        QTimer.singleShot(0, lambda pos=saved_scroll: self.ops_tab_scroll.verticalScrollBar().setValue(pos))
 
     def select_operation(self, tool_id: str, *, switch_tab: bool = True) -> None:
         """Programmatically select any of the 25 existing PixelLab operations in the Editor."""
-        spec = get_editor_operation(tool_id)
-        self.op_search_input.blockSignals(True)
-        self.op_search_input.clear()
-        self.op_search_input.blockSignals(False)
-        self.op_category_combo.setEnabled(True)
-        cat_idx = self.op_category_combo.findData(spec.category)
-        if cat_idx >= 0:
-            self.op_category_combo.blockSignals(True)
-            self.op_category_combo.setCurrentIndex(cat_idx)
-            self.op_category_combo.blockSignals(False)
-        self._populate_op_combo(spec.category, select_tool_id=tool_id)
-        if switch_tab:
-            self.select_tool("ops", switch_tab=True)
+        self.open_operation_detail(tool_id, switch_tab=switch_tab)
 
     def _clear_op_params_layout(self) -> None:
         self._param_widgets.clear()
@@ -3128,6 +3406,8 @@ class EditorStudioPage(QWidget):
                     self.op_params_layout.addWidget(lbl)
                     combo = QComboBox()
                     combo.setMinimumWidth(0)
+                    combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+                    combo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
                     combo.setToolTip(p.tooltip)
                     for text, data in p.choices:
                         combo.addItem(text, data)
@@ -3266,6 +3546,8 @@ class EditorStudioPage(QWidget):
     def _sync_op_compatibility_ui(self) -> None:
         spec = get_editor_operation(self._current_tool_id)
         cap = spec.capability
+        if hasattr(self, "op_detail_category_label"):
+            self.op_detail_category_label.setText(spec.category)
         self.op_selected_title.setText(spec.title)
         self.op_summary_label.setText(spec.summary)
         self.op_details_label.setText(spec.details or spec.summary)
@@ -3318,6 +3600,7 @@ class EditorStudioPage(QWidget):
             self.op_scope_hint.setText("Selection active: choose Entire Image or Selected Region.")
 
         has_img = self.document.has_image()
+        self.btn_op_preview.setText("Inspect" if spec.is_analysis_only else "Preview")
         self.btn_op_preview.setEnabled(has_img and not self._is_processing)
         self.btn_op_apply.setEnabled(has_img and not spec.is_analysis_only and not self._is_processing)
         self.btn_op_cancel.setEnabled(has_img and self.document.has_preview())

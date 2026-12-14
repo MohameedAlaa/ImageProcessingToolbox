@@ -103,6 +103,17 @@ class EditorOpExecutionResult:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class EditorCategoryGroupSpec:
+    """Static Dashboard category descriptor paired with its Editor Studio operation IDs."""
+
+    key: str
+    title: str
+    icon: str
+    description: str
+    tool_ids: tuple[str, ...]
+
+
 EDITOR_CATEGORY_ORDER: tuple[str, ...] = (
     "Image Basics",
     "Geometric Transformations",
@@ -111,6 +122,72 @@ EDITOR_CATEGORY_ORDER: tuple[str, ...] = (
     "Smoothing Filters",
     "Edge Detection",
     "Frequency Domain",
+)
+
+EDITOR_DASHBOARD_CATEGORIES: tuple[EditorCategoryGroupSpec, ...] = (
+    EditorCategoryGroupSpec(
+        key="basics",
+        title="Image Basics",
+        icon="basics",
+        description="Inspect dimensions, pixel telemetry, luminance conversion, and global bounds.",
+        tool_ids=("image_info", "grayscale_conversion", "min_max_intensity"),
+    ),
+    EditorCategoryGroupSpec(
+        key="geometry",
+        title="Geometric Transformations",
+        icon="geometry",
+        description="Spatial affine mappings for translation, rotation, mirroring, scaling, and shear.",
+        tool_ids=("translation", "rotation", "flipping", "scaling", "skewing"),
+    ),
+    EditorCategoryGroupSpec(
+        key="histogram",
+        title="Histogram Processing",
+        icon="histogram",
+        description="Intensity histograms and contrast equalization via Global CDF or YCrCb CLAHE.",
+        tool_ids=("histogram_calculation", "histogram_equalization"),
+    ),
+    EditorCategoryGroupSpec(
+        key="intensity",
+        title="Intensity Transformations",
+        icon="intensity",
+        description="Point-wise gray-level mapping, gamma curves, bit planes, and band slicing.",
+        tool_ids=("negative", "logarithmic", "power_gamma", "bit_plane_slicing", "gray_level_slicing"),
+    ),
+    EditorCategoryGroupSpec(
+        key="smoothing",
+        title="Smoothing Filters",
+        icon="smoothing",
+        description="Linear box, pyramidal, circular, and cone spatial convolution smoothing.",
+        tool_ids=("traditional_filter", "pyramidal_filter", "circular_filter", "cone_filter"),
+    ),
+    EditorCategoryGroupSpec(
+        key="edges",
+        title="Edge Detection",
+        icon="edges",
+        description="First and second derivative spatial operators for directional and combined edges.",
+        tool_ids=("laplacian", "sobel_horizontal", "sobel_vertical", "diagonal_edge", "combined_edges"),
+    ),
+    EditorCategoryGroupSpec(
+        key="frequency_domain",
+        title="Frequency Domain",
+        icon="frequency",
+        description="Centered 2D DFT low-pass frequency filtering with luminance preservation.",
+        tool_ids=("ideal_low_pass_dft",),
+    ),
+    EditorCategoryGroupSpec(
+        key="morphology",
+        title="Morphological Operations",
+        icon="morphology",
+        description="Binary structuring-element dilation and erosion (Dashboard testing workspace).",
+        tool_ids=(),
+    ),
+    EditorCategoryGroupSpec(
+        key="segmentation",
+        title="Segmentation",
+        icon="segmentation",
+        description="LoG edge segmentation and binary thresholding (Dashboard testing workspace).",
+        tool_ids=(),
+    ),
 )
 
 _EDGE_VIS_PARAM = ParamSpec(
@@ -700,11 +777,31 @@ def get_editor_operation(tool_id: str) -> EditorOperationSpec:
 
 
 def list_operations_by_category() -> dict[str, list[EditorOperationSpec]]:
-    """Return all 25 operations ordered by the 7 official Toolbox categories."""
+    """Return all 25 operations ordered by the 7 active Editor categories."""
     grouped: dict[str, list[EditorOperationSpec]] = {cat: [] for cat in EDITOR_CATEGORY_ORDER}
     for spec in EDITOR_OPERATIONS.values():
         grouped[spec.category].append(spec)
     return grouped
+
+
+def list_operations_by_dashboard_category(
+    query: str = "",
+) -> list[tuple[EditorCategoryGroupSpec, list[EditorOperationSpec]]]:
+    """Return all 9 Dashboard categories in canonical order paired with matching Editor ops."""
+    q = query.strip()
+    if not q:
+        return [
+            (group, [EDITOR_OPERATIONS[tid] for tid in group.tool_ids])
+            for group in EDITOR_DASHBOARD_CATEGORIES
+        ]
+
+    matched_specs = search_editor_operations(q)
+    matched_by_id = {spec.tool_id: spec for spec in matched_specs}
+    results: list[tuple[EditorCategoryGroupSpec, list[EditorOperationSpec]]] = []
+    for group in EDITOR_DASHBOARD_CATEGORIES:
+        ops = [EDITOR_OPERATIONS[tid] for tid in group.tool_ids if tid in matched_by_id]
+        results.append((group, ops))
+    return results
 
 
 def search_editor_operations(
