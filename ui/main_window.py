@@ -14,7 +14,7 @@ import sys
 
 import cv2
 import numpy as np
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QCloseEvent, QDragEnterEvent, QDropEvent, QFontMetrics, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QDialog,
@@ -107,12 +107,13 @@ class AppliedAIWorkspaceSpec:
 APPLIED_AI_WORKSPACES: tuple[AppliedAIWorkspaceSpec, ...] = (
     AppliedAIWorkspaceSpec(
         key="plate_recognition",
-        title="Arabic Plate OCR",
+        title="Plate OCR",
         subtitle="Bilingual Arabic & English Vehicle License Plate Recognition",
         section_key="applied_ai",
         section_title="Applied AI",
         icon="plate_ocr",
         aliases=(
+            "Plate OCR",
             "Arabic Plate OCR",
             "Arabic Plate Recognition",
             "Bilingual Plate OCR",
@@ -251,6 +252,7 @@ class MainWindow(QMainWindow):
         self.sidebar_toggle_btn.setProperty("variant", "ghost")
         self.sidebar_toggle_btn.setIcon(make_icon("panel_left", PALETTE["text_secondary"], 16))
         self.sidebar_toggle_btn.setToolTip("Collapse or expand navigation sidebar")
+        self.sidebar_toggle_btn.setAccessibleName("Toggle Navigation Sidebar")
         self.sidebar_toggle_btn.setFixedSize(32, 32)
         self.sidebar_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.sidebar_toggle_btn.clicked.connect(self.toggle_sidebar)
@@ -285,7 +287,8 @@ class MainWindow(QMainWindow):
         self.search_trigger_btn.setProperty("variant", "search_trigger")
         self.search_trigger_btn.setIcon(make_icon("search", PALETTE["text_secondary"], 14))
         self.search_trigger_btn.setMinimumWidth(130)
-        self.search_trigger_btn.setToolTip("Quickly search all 33 image processing tools (Ctrl+K)")
+        self.search_trigger_btn.setToolTip("Quickly search all tools across Dashboard, Editor Studio, and Plate OCR (Ctrl+K)")
+        self.search_trigger_btn.setAccessibleName("Search Tools")
         self.search_trigger_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.search_trigger_btn.clicked.connect(self.open_tool_search)
         layout.addWidget(self.search_trigger_btn)
@@ -418,13 +421,16 @@ class MainWindow(QMainWindow):
         ws_specs = (
             ("dashboard", "dashboard", "  Dashboard", "Dashboard — 33 Academic Operations & 9 Categories"),
             ("editor_studio", "editor", "  Editor Studio", "Editor Studio — Interactive Canvas, Noise & 25 Ops"),
-            ("plate_recognition", "plate_ocr", "  Arabic Plate OCR", "Applied AI — Bilingual Arabic & English License Plate Recognition"),
+            ("plate_recognition", "plate_ocr", "  Plate OCR", "Plate OCR — Bilingual Arabic & English Vehicle License Plate Recognition"),
         )
         for key, icon_name, label, tip in ws_specs:
             btn = QPushButton(label)
             btn.setProperty("variant", "workspace_nav")
+            btn.setProperty("collapsed", "false")
             btn.setIcon(make_icon(icon_name, PALETTE["accent_primary"], 15))
+            btn.setIconSize(QSize(15, 15))
             btn.setToolTip(tip)
+            btn.setAccessibleName(label.strip())
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda _c=False, k=key: self.navigate_to(k))
             ws_lay.addWidget(btn)
@@ -449,7 +455,7 @@ class MainWindow(QMainWindow):
         search_wrap_layout.addWidget(self.sidebar_search_input)
         outer.addWidget(self._sidebar_search_wrap)
 
-        # ---- Contextual Sidebar Stack (0=Dashboard, 1=Editor Studio, 2=Arabic Plate OCR) ----
+        # ---- Contextual Sidebar Stack (0=Dashboard, 1=Editor Studio, 2=Plate OCR) ----
         self.sidebar_context_stack = QStackedWidget()
         outer.addWidget(self.sidebar_context_stack, stretch=1)
 
@@ -540,7 +546,7 @@ class MainWindow(QMainWindow):
         ed_layout.addStretch(1)
         self.sidebar_context_stack.addWidget(ed_scroll)
 
-        # Context 2: Arabic Plate OCR Contextual Sidebar
+        # Context 2: Plate OCR Contextual Sidebar
         ocr_scroll = QScrollArea()
         ocr_scroll.setWidgetResizable(True)
         ocr_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -559,6 +565,7 @@ class MainWindow(QMainWindow):
 
         ocr_card = QFrame()
         ocr_card.setObjectName("MatrixCell")
+        self._ocr_info_card = ocr_card
         oc_lay = QVBoxLayout(ocr_card)
         oc_lay.setContentsMargins(10, 10, 10, 10)
         oc_lay.setSpacing(6)
@@ -580,14 +587,16 @@ class MainWindow(QMainWindow):
         ocr_layout.addWidget(ocr_card)
 
         for act_key, icon_name, label, tip, cb in (
-            ("ocr_open", "upload", "  Open Vehicle Image", "Load a vehicle photo for ANPR (Ctrl+O)", self.open_image_dialog),
-            ("ocr_run", "play", "  Run Recognition", "Run plate detection & Arabic OCR (F5)", self._run_active_tool),
+            ("ocr_open", "upload", "  Open Vehicle Image", "Load a vehicle photo for Plate OCR (Ctrl+O)", self.open_image_dialog),
+            ("ocr_run", "play", "  Run Recognition", "Run plate detection & bilingual Arabic/English OCR (F5)", self._run_active_tool),
             ("ocr_export", "save", "  Export Results", "Export recognized plate data & annotated output (Ctrl+S)", self._save_active_tool),
         ):
             btn = QPushButton(label)
             btn.setProperty("variant", "nav")
+            btn.setProperty("collapsed", "false")
             btn.setIcon(make_icon(icon_name, PALETTE["accent_primary"], 14))
             btn.setToolTip(tip)
+            btn.setAccessibleName(label.strip())
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(cb)
             ocr_layout.addWidget(btn)
@@ -623,21 +632,34 @@ class MainWindow(QMainWindow):
         )
         show_search = (not collapsed) and (self._active_workspace != "plate_recognition")
         self._sidebar_search_wrap.setVisible(show_search)
+        if hasattr(self, "_ocr_info_card") and self._ocr_info_card is not None:
+            self._ocr_info_card.setVisible(not collapsed)
 
         for hdr in self._category_headers.values():
             hdr.setVisible(not collapsed)
         for hdr in self._editor_nav_headers.values():
             hdr.setVisible(not collapsed)
 
+        collapsed_flag = "true" if collapsed else "false"
+        ws_icon_sz = QSize(18, 18) if collapsed else QSize(15, 15)
+        nav_icon_sz = QSize(17, 17) if collapsed else QSize(14, 14)
+
+        def _sync_btn(btn: QPushButton, label: str, icon_sz: QSize) -> None:
+            btn.setText("" if collapsed else label)
+            btn.setIconSize(icon_sz)
+            btn.setProperty("collapsed", collapsed_flag)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
         for key, btn in self._workspace_buttons.items():
-            btn.setText("" if collapsed else self._workspace_labels[key])
+            _sync_btn(btn, self._workspace_labels[key], ws_icon_sz)
         for key, btn in self._nav_buttons.items():
             if key not in self._workspace_buttons:
-                btn.setText("" if collapsed else self._nav_labels[key])
+                _sync_btn(btn, self._nav_labels[key], nav_icon_sz)
         for key, btn in self._editor_nav_buttons.items():
-            btn.setText("" if collapsed else self._editor_nav_labels[key])
+            _sync_btn(btn, self._editor_nav_labels[key], nav_icon_sz)
         for btn, label in self._ocr_nav_actions.values():
-            btn.setText("" if collapsed else label)
+            _sync_btn(btn, label, nav_icon_sz)
 
         if not collapsed:
             self._filter_sidebar(self.sidebar_search_input.text())
@@ -863,7 +885,7 @@ class MainWindow(QMainWindow):
         return dlg
 
     def open_tool_search(self) -> None:
-        """Open the Ctrl+K command palette across Dashboard, Editor Studio, and Arabic Plate OCR."""
+        """Open the Ctrl+K command palette across Dashboard, Editor Studio, and Plate OCR."""
         self._search_dialog.open_and_focus()
 
     def open_about_dialog(self) -> None:
@@ -895,8 +917,8 @@ class MainWindow(QMainWindow):
         title = QLabel("PixelLab Studio")
         title.setObjectName("PageTitle")
         sub = QLabel(
-            "Academic Image Processing Workstation\n"
-            "33 Classical OpenCV & NumPy Modules across 9 Categories"
+            "33 Academic Modules across 9 Categories\n"
+            "Non-Destructive Editor Studio · Offline Bilingual Plate OCR"
         )
         sub.setObjectName("MutedText")
         sub.setWordWrap(True)

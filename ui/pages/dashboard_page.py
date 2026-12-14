@@ -229,7 +229,7 @@ class DashboardPage(QWidget):
 
         intro = QLabel(
             "Professional desktop workstation for classical image processing, non-destructive editing, "
-            "and offline Arabic License Plate OCR across 9 academic categories."
+            "and offline bilingual Plate OCR across 9 academic categories."
         )
         intro.setObjectName("MutedText")
         intro.setWordWrap(True)

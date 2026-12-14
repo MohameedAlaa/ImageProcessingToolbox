@@ -7,6 +7,9 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+import tempfile
+
 PALETTE: dict[str, str] = {
     "bg_app": "#0D0F14",
     "bg_sidebar": "#111318",
@@ -37,9 +40,83 @@ FONT_DISPLAY: str = '"Segoe UI Variable Display", "Segoe UI", "Aptos", sans-seri
 FONT_MONO: str = '"Cascadia Mono", "Consolas", "Courier New", monospace'
 
 
+def _ensure_arrow_icon_urls() -> tuple[str, str, str, str] | None:
+    """Create crisp SVG chevron assets in temp storage for SpinBox/ComboBox arrows."""
+    specs = {
+        "arrow_up.svg": (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+            f'<path d="M2 6.5 L5 3.2 L8 6.5" fill="none" stroke="{PALETTE["text_secondary"]}" '
+            f'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+        ),
+        "arrow_down.svg": (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+            f'<path d="M2 3.5 L5 6.8 L8 3.5" fill="none" stroke="{PALETTE["text_secondary"]}" '
+            f'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+        ),
+        "arrow_up_disabled.svg": (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+            f'<path d="M2 6.5 L5 3.2 L8 6.5" fill="none" stroke="{PALETTE["text_muted"]}" '
+            f'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+        ),
+        "arrow_down_disabled.svg": (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+            f'<path d="M2 3.5 L5 6.8 L8 3.5" fill="none" stroke="{PALETTE["text_muted"]}" '
+            f'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+        ),
+    }
+    try:
+        icon_dir = Path(tempfile.gettempdir()) / "pixellab_qss_icons"
+        icon_dir.mkdir(parents=True, exist_ok=True)
+        urls: list[str] = []
+        for fname, svg in specs.items():
+            path = icon_dir / fname
+            if not path.exists() or path.read_text(encoding="utf-8") != svg:
+                path.write_text(svg, encoding="utf-8")
+            urls.append(path.as_posix())
+        return urls[0], urls[1], urls[2], urls[3]
+    except OSError:
+        return None
+
+
 def build_stylesheet() -> str:
     """Return the complete Qt Style Sheet for PixelLab Studio."""
     p = PALETTE
+    arrow_urls = _ensure_arrow_icon_urls()
+    if arrow_urls is not None:
+        up_url, down_url, up_dis_url, down_dis_url = arrow_urls
+        arrow_qss = f"""
+    QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
+        image: url({up_url});
+        width: 9px;
+        height: 9px;
+    }}
+
+    QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+        image: url({down_url});
+        width: 9px;
+        height: 9px;
+    }}
+
+    QSpinBox::up-arrow:disabled, QDoubleSpinBox::up-arrow:disabled {{
+        image: url({up_dis_url});
+    }}
+
+    QSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:disabled {{
+        image: url({down_dis_url});
+    }}
+
+    QComboBox::down-arrow {{
+        image: url({down_url});
+        width: 10px;
+        height: 10px;
+    }}
+
+    QComboBox::down-arrow:disabled {{
+        image: url({down_dis_url});
+    }}
+        """
+    else:
+        arrow_qss = ""
     return f"""
     QMainWindow, QWidget {{
         background-color: {p['bg_app']};
@@ -320,7 +397,19 @@ def build_stylesheet() -> str:
     QFrame#MatrixCell {{
         background-color: {p['bg_elevated']};
         border: 1px solid {p['border_subtle']};
-        border-radius: 5px;
+        border-radius: 6px;
+    }}
+
+    QFrame#InspectorSubCard {{
+        background-color: {p['bg_well']};
+        border: 1px solid {p['border_subtle']};
+        border-radius: 7px;
+    }}
+
+    QFrame#OpsCategoryGroup {{
+        background-color: {p['bg_well']};
+        border: 1px solid {p['border_subtle']};
+        border-radius: 7px;
     }}
 
     QLabel {{
@@ -619,6 +708,12 @@ def build_stylesheet() -> str:
         font-weight: 500;
     }}
 
+    QPushButton[variant="nav"][collapsed="true"] {{
+        padding: 7px 0px;
+        text-align: center;
+        border-left-width: 2px;
+    }}
+
     QPushButton[variant="nav"]:hover {{
         background-color: {p['bg_elevated']};
         color: {p['text_primary']};
@@ -644,6 +739,12 @@ def build_stylesheet() -> str:
         font-size: 12.5px;
     }}
 
+    QPushButton[variant="workspace_nav"][collapsed="true"] {{
+        padding: 8px 0px;
+        text-align: center;
+        border-left-width: 2px;
+    }}
+
     QPushButton[variant="workspace_nav"]:hover {{
         background-color: {p['bg_elevated']};
         color: {p['text_primary']};
@@ -655,6 +756,78 @@ def build_stylesheet() -> str:
         border: 1px solid {p['accent_primary_border']};
         border-left: 3px solid {p['accent_primary']};
         font-weight: 700;
+    }}
+
+    QPushButton[variant="ops_cat_header"] {{
+        background-color: transparent;
+        color: {p['text_primary']};
+        border: none;
+        border-radius: 6px;
+        text-align: left;
+        padding: 7px 9px;
+        min-height: 20px;
+        font-size: 12px;
+        font-weight: 600;
+    }}
+
+    QPushButton[variant="ops_cat_header"]:hover {{
+        background-color: {p['bg_elevated']};
+    }}
+
+    QPushButton[variant="ops_cat_header"]:focus {{
+        border: 1px solid {p['accent_primary']};
+    }}
+
+    QPushButton[variant="ops_item"] {{
+        background-color: transparent;
+        color: {p['text_secondary']};
+        border: 1px solid transparent;
+        border-left: 3px solid transparent;
+        border-radius: 5px;
+        text-align: left;
+        padding: 5px 8px;
+        min-height: 18px;
+        font-size: 12px;
+        font-weight: 500;
+    }}
+
+    QPushButton[variant="ops_item"]:hover {{
+        background-color: {p['bg_elevated']};
+        color: {p['text_primary']};
+    }}
+
+    QPushButton[variant="ops_item"]:focus {{
+        border-color: {p['accent_primary']};
+    }}
+
+    QPushButton[variant="ops_item"][active="true"] {{
+        background-color: {p['accent_primary_soft']};
+        color: #F8FAFC;
+        border: 1px solid {p['accent_primary_border']};
+        border-left: 3px solid {p['accent_primary']};
+        font-weight: 600;
+    }}
+
+    QPushButton[variant="back_nav"] {{
+        background-color: {p['bg_elevated']};
+        color: #93C5FD;
+        border: 1px solid {p['border_subtle']};
+        border-radius: 6px;
+        padding: 5px 10px;
+        min-height: 18px;
+        font-size: 12px;
+        font-weight: 600;
+        text-align: left;
+    }}
+
+    QPushButton[variant="back_nav"]:hover {{
+        background-color: {p['accent_primary_soft']};
+        border-color: {p['accent_primary_border']};
+        color: #F8FAFC;
+    }}
+
+    QPushButton[variant="back_nav"]:focus {{
+        border: 1px solid {p['accent_primary']};
     }}
 
     QPushButton[variant="cat_header"] {{
@@ -774,12 +947,22 @@ def build_stylesheet() -> str:
         color: {p['text_primary']};
     }}
 
-    QSpinBox, QDoubleSpinBox, QComboBox {{
+    QSpinBox, QDoubleSpinBox {{
         background-color: {p['bg_well']};
         color: {p['text_primary']};
         border: 1px solid {p['border_subtle']};
         border-radius: 6px;
-        padding: 4px 8px;
+        padding: 4px 22px 4px 8px;
+        font-family: {FONT_MONO};
+        min-height: 26px;
+    }}
+
+    QComboBox {{
+        background-color: {p['bg_well']};
+        color: {p['text_primary']};
+        border: 1px solid {p['border_subtle']};
+        border-radius: 6px;
+        padding: 4px 26px 4px 9px;
         font-family: {FONT_MONO};
         min-height: 26px;
     }}
@@ -794,11 +977,23 @@ def build_stylesheet() -> str:
         border-color: #1A202C;
     }}
 
-    QSpinBox::up-button, QDoubleSpinBox::up-button,
-    QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    QSpinBox::up-button, QDoubleSpinBox::up-button {{
+        subcontrol-origin: border;
+        subcontrol-position: top right;
+        width: 18px;
         background-color: {p['bg_elevated']};
         border-left: 1px solid {p['border_subtle']};
+        border-bottom: 1px solid {p['border_subtle']};
+        border-top-right-radius: 5px;
+    }}
+
+    QSpinBox::down-button, QDoubleSpinBox::down-button {{
+        subcontrol-origin: border;
+        subcontrol-position: bottom right;
         width: 18px;
+        background-color: {p['bg_elevated']};
+        border-left: 1px solid {p['border_subtle']};
+        border-bottom-right-radius: 5px;
     }}
 
     QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
@@ -806,10 +1001,24 @@ def build_stylesheet() -> str:
         background-color: {p['bg_hover']};
     }}
 
-    QComboBox::drop-down {{
-        border: none;
-        width: 24px;
+    QSpinBox::up-button:disabled, QDoubleSpinBox::up-button:disabled,
+    QSpinBox::down-button:disabled, QDoubleSpinBox::down-button:disabled {{
+        background-color: #141821;
+        border-color: #1A202C;
     }}
+
+    QComboBox::drop-down {{
+        subcontrol-origin: border;
+        subcontrol-position: top right;
+        border: none;
+        border-left: 1px solid {p['border_subtle']};
+        border-top-right-radius: 5px;
+        border-bottom-right-radius: 5px;
+        background-color: {p['bg_elevated']};
+        width: 22px;
+    }}
+
+    {arrow_qss}
 
     QComboBox QAbstractItemView {{
         background-color: {p['bg_elevated']};

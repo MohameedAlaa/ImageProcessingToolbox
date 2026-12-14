@@ -68,8 +68,9 @@ class ToolSearchDialog(QDialog):
 
         self.search_input = QLineEdit()
         self.search_input.setObjectName("PaletteSearch")
+        self.search_input.setAccessibleName("Quick Tool Search Input")
         self.search_input.setPlaceholderText(
-            "Search Dashboard tools, Editor tools (Noise, Crop, Ops), or Arabic Plate OCR..."
+            "Search Dashboard tools, Editor tools (Noise, Crop, Ops), or Plate OCR..."
         )
         self.search_input.textChanged.connect(self._apply_filter)
         self.search_input.installEventFilter(self)
@@ -77,6 +78,7 @@ class ToolSearchDialog(QDialog):
 
         self.results_list = QListWidget()
         self.results_list.setObjectName("SearchResults")
+        self.results_list.setAccessibleName("Tool Search Results")
         self.results_list.itemActivated.connect(self._activate_item)
         root.addWidget(self.results_list, stretch=1)
 

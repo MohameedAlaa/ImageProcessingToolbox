@@ -250,7 +250,7 @@ class PlateRecognitionPage(QWidget):
         banner_lay.setSpacing(8)
         self.banner_label = QLabel()
         self.banner_label.setWordWrap(True)
-        self.banner_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
+        self.banner_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         banner_lay.addWidget(self.banner_label, stretch=1)
         body_layout.addWidget(self.banner_frame)
 
@@ -295,12 +295,12 @@ class PlateRecognitionPage(QWidget):
 
         title_col = QVBoxLayout()
         title_col.setSpacing(2)
-        title = QLabel("Arabic Plate OCR")
+        title = QLabel("Plate OCR")
         title.setObjectName("PageTitle")
         subtitle = QLabel("Bilingual Arabic & English Vehicle License Plate Recognition")
         subtitle.setObjectName("MutedText")
         subtitle.setWordWrap(True)
-        subtitle.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
+        subtitle.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         title_col.addWidget(title)
         title_col.addWidget(subtitle)
         top_row.addLayout(title_col, stretch=1)
@@ -335,7 +335,7 @@ class PlateRecognitionPage(QWidget):
         self.run_btn.setProperty("variant", "primary")
         self.run_btn.setIcon(make_icon("play", PALETTE["accent_primary_text"], 14))
         self.run_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.run_btn.setToolTip("Detect plates and recognize Arabic text locally (F5)")
+        self.run_btn.setToolTip("Detect plates and recognize Arabic & English text locally (F5)")
         self.run_btn.clicked.connect(self.run_recognition)
         btn_row.addWidget(self.run_btn)
 
@@ -457,7 +457,7 @@ class PlateRecognitionPage(QWidget):
         self.stage_meta_label.setObjectName("MutedText")
         self.stage_meta_label.setWordWrap(True)
         self.stage_meta_label.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum
         )
         self.stage_meta_label.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
@@ -469,13 +469,13 @@ class PlateRecognitionPage(QWidget):
         grid = QGridLayout()
         grid.setSpacing(8)
         self.crop_viewer = ImageViewer(
-            "1. Original Crop", "Waiting for plate", show_zoom_pill=False, compact_header=True
+            "Crop", "Waiting for plate", show_zoom_pill=False, compact_header=True
         )
         self.corrected_viewer = ImageViewer(
-            "2. Perspective Fixed", "Waiting for plate", show_zoom_pill=False, compact_header=True
+            "Aligned", "Waiting for plate", show_zoom_pill=False, compact_header=True
         )
         self.preprocessed_viewer = ImageViewer(
-            "3. Preprocessed OCR", "Waiting for plate", show_zoom_pill=False, compact_header=True
+            "OCR", "Waiting for plate", show_zoom_pill=False, compact_header=True
         )
         for v in (self.crop_viewer, self.corrected_viewer, self.preprocessed_viewer):
             v.setMinimumWidth(0)
@@ -489,11 +489,20 @@ class PlateRecognitionPage(QWidget):
 
         return panel
 
-    def _build_right_inspector(self) -> QWidget:
+    def _build_right_inspector(self) -> QScrollArea:
+        scroll = QScrollArea()
+        scroll.setObjectName("PlateRightInspectorScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setMinimumWidth(290)
+        self.right_inspector_scroll = scroll
+
         panel = QWidget()
-        panel.setMinimumWidth(265)
+        panel.setMinimumWidth(0)
+        scroll.setWidget(panel)
         lay = QVBoxLayout(panel)
-        lay.setContentsMargins(6, 0, 0, 0)
+        lay.setContentsMargins(6, 0, 4, 4)
         lay.setSpacing(10)
 
         # 1. Multiple Plate Selector Card
@@ -572,14 +581,15 @@ class PlateRecognitionPage(QWidget):
         self.edit_result_input.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.edit_result_input.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.edit_result_input.setFont(QFont("Tahoma", 14, QFont.Weight.Bold))
-        self.edit_result_input.setPlaceholderText("أ ب ج ١٢٣٤")
+        self.edit_result_input.setPlaceholderText("أ ب ج ١٢٣٤  /  ABC 1234")
         self.edit_result_input.textChanged.connect(self._on_manual_text_edited)
         r_lay.addWidget(self.edit_result_input)
 
         self.edit_diff_label = QLabel("")
         self.edit_diff_label.setObjectName("MutedText")
         self.edit_diff_label.setWordWrap(True)
-        self.edit_diff_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
+        self.edit_diff_label.setMinimumWidth(0)
+        self.edit_diff_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.edit_diff_label.setVisible(False)
         r_lay.addWidget(self.edit_diff_label)
 
@@ -629,7 +639,8 @@ class PlateRecognitionPage(QWidget):
         self.char_conf_label = QLabel("—")
         self.char_conf_label.setObjectName("MonoValue")
         self.char_conf_label.setWordWrap(True)
-        self.char_conf_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
+        self.char_conf_label.setMinimumWidth(0)
+        self.char_conf_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         m_lay.addWidget(self.char_conf_label)
 
         warn_lbl = QLabel("Warnings & Diagnostics:")
@@ -638,12 +649,13 @@ class PlateRecognitionPage(QWidget):
         self.warnings_label = QLabel("None")
         self.warnings_label.setObjectName("MutedText")
         self.warnings_label.setWordWrap(True)
-        self.warnings_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
+        self.warnings_label.setMinimumWidth(0)
+        self.warnings_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         m_lay.addWidget(self.warnings_label)
 
         lay.addWidget(metrics_card)
         lay.addStretch(1)
-        return panel
+        return scroll
 
     @staticmethod
     def _add_kv_row(
@@ -657,11 +669,12 @@ class PlateRecognitionPage(QWidget):
         row.setSpacing(8)
         k_lbl = QLabel(key_text)
         k_lbl.setObjectName("MutedText")
+        k_lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         v_lbl = QLabel(initial_val)
         v_lbl.setObjectName("MonoValue")
         v_lbl.setWordWrap(True)
         v_lbl.setMinimumWidth(0)
-        v_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
+        v_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         if rtl:
             v_lbl.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
             v_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -1266,7 +1279,7 @@ class PlateRecognitionPage(QWidget):
             return None
         out_path, _ = QFileDialog.getSaveFileName(
             self,
-            "Export Arabic Plate Recognition Results",
+            "Export Plate OCR Results",
             "plate_recognition_result.json",
             "JSON Report (*.json);;All Files (*)",
         )
