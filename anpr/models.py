@@ -13,7 +13,16 @@ from typing import Any, Literal
 import numpy as np
 
 DetectionSource = Literal["auto", "manual", "full_crop"]
-ValidationStatus = Literal["valid", "invalid", "unknown"]
+DetectionStatus = Literal["DETECTED", "FAILED", "MANUAL_ROI", "FULL_IMAGE_FALLBACK"]
+ScriptType = Literal["ARABIC", "LATIN", "MIXED", "UNKNOWN"]
+ValidationStatus = Literal["valid", "invalid", "unknown", "unverified"]
+RecognitionStatus = Literal[
+    "RECOGNIZED",
+    "LOW_CONFIDENCE",
+    "ABSTAINED",
+    "UNREADABLE",
+    "DETECTION_FAILED",
+]
 
 
 @dataclass(frozen=True)
@@ -152,6 +161,7 @@ class OCRVariantResult:
     latency_ms: float = 0.0
     text_boxes: list[BoundingBox] = field(default_factory=list)
     header_boxes_filtered: int = 0
+    script_type: ScriptType = "UNKNOWN"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -162,6 +172,7 @@ class OCRVariantResult:
             "char_confidences": [c.to_dict() for c in self.char_confidences],
             "latency_ms": round(float(self.latency_ms), 2),
             "header_boxes_filtered": self.header_boxes_filtered,
+            "script_type": self.script_type,
         }
 
 
@@ -178,11 +189,12 @@ class OCRResult:
     variants_evaluated: list[OCRVariantResult] = field(default_factory=list)
     engine_name: str = ""
     warnings: list[str] = field(default_factory=list)
+    script_type: ScriptType = "UNKNOWN"
 
 
 @dataclass(frozen=True)
 class NormalizationResult:
-    """Output of Stage 7 Arabic and numeric normalization."""
+    """Output of Stage 7 script-aware Arabic, Latin, and numeric normalization."""
 
     raw_text: str
     normalized_text: str
@@ -192,6 +204,9 @@ class NormalizationResult:
     digits_arabic_indic: str
     header_tokens_removed: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    script_type: ScriptType = "UNKNOWN"
+    latin_text: str = ""
+    recognized_text: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -207,6 +222,7 @@ class ValidationResult:
     warnings: list[str] = field(default_factory=list)
     letter_count: int = 0
     digit_count: int = 0
+    profile: str = "egypt_arabic"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -241,13 +257,27 @@ class PlateRecognitionResult:
     low_confidence: bool = False
     edited_text: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    recognized_text: str = ""
+    script_type: ScriptType = "UNKNOWN"
+    detection_status: DetectionStatus = "DETECTED"
+    recognition_status: RecognitionStatus = "RECOGNIZED"
+    abstained: bool = False
+
+    @property
+    def manual_correction(self) -> str | None:
+        """Alias for ``edited_text`` separating manual corrections from raw OCR."""
+        return self.edited_text
+
+    @manual_correction.setter
+    def manual_correction(self, value: str | None) -> None:
+        self.edited_text = value
 
     @property
     def effective_text(self) -> str:
-        """Return user-corrected text if edited, otherwise the normalized Arabic display text."""
+        """Return user-corrected text if edited, otherwise recognized logical/display text."""
         if self.edited_text is not None:
             return self.edited_text
-        return self.display_arabic_text or self.normalized_text
+        return self.recognized_text or self.display_arabic_text or self.normalized_text
 
     def to_serializable_dict(self) -> dict[str, Any]:
         """Serialize all non-array fields into a JSON-compatible dictionary."""
@@ -258,15 +288,21 @@ class PlateRecognitionResult:
             "padded_bbox": self.padded_bbox.to_dict(),
             "detection_confidence": self.detection_confidence,
             "detection_source": self.detection_source,
+            "detection_status": self.detection_status,
+            "script_type": self.script_type,
+            "recognition_status": self.recognition_status,
+            "abstained": self.abstained,
             "perspective_applied": self.perspective_applied,
             "perspective_method": self.perspective_method,
             "rotation_angle_deg": round(float(self.rotation_angle_deg), 3),
             "selected_preprocess_variant": self.selected_preprocess_variant,
             "raw_ocr_text": self.raw_ocr_text,
             "logical_ocr_text": self.logical_ocr_text,
+            "recognized_text": self.recognized_text,
             "normalized_text": self.normalized_text,
             "display_arabic_text": self.display_arabic_text,
             "edited_text": self.edited_text,
+            "manual_correction": self.edited_text,
             "effective_text": self.effective_text,
             "ocr_confidence": self.ocr_confidence,
             "char_confidences": [c.to_dict() for c in self.char_confidences],
@@ -292,12 +328,16 @@ class PipelineResult:
     timings_ms: dict[str, float] = field(default_factory=dict)
     detector_name: str = ""
     ocr_engine_name: str = ""
+    detection_status: DetectionStatus = "DETECTED"
+    validation_profile: str = "auto"
 
     def to_serializable_dict(self) -> dict[str, Any]:
         """Serialize the complete pipeline output into a JSON-safe dictionary."""
         return {
             "source_path": self.source_path,
             "image_metadata": self.image_metadata.to_dict(),
+            "detection_status": self.detection_status,
+            "validation_profile": self.validation_profile,
             "plate_count": len(self.plates),
             "plates": [p.to_serializable_dict() for p in self.plates],
             "warnings": list(self.warnings),
