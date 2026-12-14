@@ -564,7 +564,7 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
         )
         window.load_image_from_path(img_path)
 
-        # Optional frozen verification for Arabic License Plate Recognition (offline ONNX)
+        # Optional frozen verification for Bilingual Arabic & English Plate Recognition (offline ONNX)
         plate_img_path = os.environ.get("PIXELLAB_SELF_TEST_PLATE_IMG", "")
         plate_recognition_verified = None
         plate_sidebar_verified = None
@@ -576,8 +576,28 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
         plate_timings_ms = None
         plate_missing_handled = None
         onnx_integrity_verified = None
+        arabic_ocr_verified = None
+        english_ocr_verified = None
+        mixed_ocr_verified = None
+        detection_fallback_verified = None
+        bilingual_pipeline_verified = None
+        english_recognized_text = None
+        english_script_type = None
+        english_ocr_confidence = None
+        english_detection_confidence = None
+        mixed_recognized_text = None
+        mixed_script_type = None
+        mixed_ocr_confidence = None
+        fallback_recognized_text = None
+        fallback_detection_status = None
+        no_plate_detection_status = None
         if plate_img_path:
             import tempfile
+            from anpr.evaluation import (
+                generate_synthetic_bilingual_scene,
+                render_latin_plate_crop,
+                render_mixed_plate_crop,
+            )
             from anpr.exceptions import ModelNotFoundError
             from anpr.model_manager import ModelManager
             from anpr.pipeline import ANPRPipeline
@@ -618,10 +638,12 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
                 and window._breadcrumb_label.text() == "Arabic Plate OCR"
             )
 
-            # Verify all 7 Quick Tool Search aliases match under Applied AI and open PlateRecognitionPage
+            # Verify Quick Tool Search aliases (Arabic + Bilingual English) open PlateRecognitionPage
             alias_queries = (
                 "Arabic Plate OCR",
                 "Arabic Plate Recognition",
+                "Bilingual Plate OCR",
+                "English Plate",
                 "Plate Recognition",
                 "License Plate",
                 "OCR",
@@ -652,12 +674,19 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
             plate_search_aliases_verified = alias_ok
 
             plate_page = window.plate_recognition_page
+
+            def _wait_plate_done(timeout_s: float = 25.0) -> None:
+                dl = time.monotonic() + timeout_s
+                while time.monotonic() < dl and (plate_page.is_busy or not plate_page.has_result()):
+                    app.processEvents()
+                    time.sleep(0.02)
+                app.processEvents()
+
+            # 1. Arabic Egyptian vehicle scene
+            plate_page.direct_crop_checkbox.setChecked(False)
             p_loaded = plate_page.load_image_from_path(plate_img_path)
             p_started = plate_page.run_recognition()
-            p_deadline = time.monotonic() + 25.0
-            while time.monotonic() < p_deadline and (plate_page.is_busy or not plate_page.has_result()):
-                app.processEvents()
-                time.sleep(0.02)
+            _wait_plate_done()
             p_res = plate_page.current_result
             if p_res is not None and len(p_res.plates) >= 1:
                 first_plate = p_res.plates[0]
@@ -665,6 +694,14 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
                 plate_ocr_confidence = first_plate.ocr_confidence
                 plate_detection_confidence = first_plate.detection_confidence
                 plate_timings_ms = p_res.timings_ms
+                arabic_ocr_verified = bool(
+                    first_plate.script_type == "ARABIC"
+                    and first_plate.display_arabic_text == "أ ب ج ٤٥٢١"
+                    and first_plate.normalized_text == "أ ب ج 4521"
+                    and first_plate.validation.status == "valid"
+                    and first_plate.detection_status == "DETECTED"
+                    and plate_page.arabic_result_label.layoutDirection() == Qt.LayoutDirection.RightToLeft
+                )
                 plate_recognition_verified = bool(
                     p_loaded
                     and p_started
@@ -672,10 +709,106 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
                     and plate_missing_page_verified
                     and plate_sidebar_verified
                     and plate_search_aliases_verified
-                    and bool(first_plate.normalized_text)
+                    and arabic_ocr_verified
                 )
             else:
+                arabic_ocr_verified = False
                 plate_recognition_verified = False
+
+            # 2. English vehicle scene (UK BD51 SMR -> LATIN + LTR + unverified)
+            en_scene, _ = generate_synthetic_bilingual_scene([("BD51 SMR", "uk")], condition="clean")
+            en_loaded = plate_page.load_image_array(en_scene, "frozen_en_scene.png")
+            en_started = plate_page.run_recognition()
+            _wait_plate_done()
+            en_res = plate_page.current_result
+            if en_loaded and en_started and en_res is not None and len(en_res.plates) >= 1:
+                en_pl = en_res.plates[0]
+                english_recognized_text = en_pl.recognized_text
+                english_script_type = en_pl.script_type
+                english_ocr_confidence = en_pl.ocr_confidence
+                english_detection_confidence = en_pl.detection_confidence
+                english_ocr_verified = bool(
+                    en_pl.script_type == "LATIN"
+                    and en_pl.recognized_text == "BD51 SMR"
+                    and en_pl.normalized_text == "BD51 SMR"
+                    and en_pl.display_arabic_text == ""
+                    and en_pl.validation.status == "unverified"
+                    and en_pl.detection_status == "DETECTED"
+                    and en_pl.detection_confidence is not None
+                    and plate_page.arabic_result_label.layoutDirection() == Qt.LayoutDirection.LeftToRight
+                )
+            else:
+                english_ocr_verified = False
+
+            # 3. Mixed Arabic + Latin crop (Direct Full-Image Fallback)
+            mix_crop = render_mixed_plate_crop("DXB 4521", "أ ب ج")
+            plate_page.direct_crop_checkbox.setChecked(True)
+            mix_loaded = plate_page.load_image_array(mix_crop, "frozen_mixed_crop.png")
+            mix_started = plate_page.run_recognition()
+            _wait_plate_done()
+            mix_res = plate_page.current_result
+            if mix_loaded and mix_started and mix_res is not None and len(mix_res.plates) >= 1:
+                mix_pl = mix_res.plates[0]
+                mixed_recognized_text = mix_pl.recognized_text
+                mixed_script_type = mix_pl.script_type
+                mixed_ocr_confidence = mix_pl.ocr_confidence
+                mixed_ocr_verified = bool(
+                    mix_pl.script_type == "MIXED"
+                    and "DXB" in mix_pl.recognized_text
+                    and "4521" in mix_pl.recognized_text
+                    and mix_pl.validation.status == "unverified"
+                    and mix_pl.detection_status == "FULL_IMAGE_FALLBACK"
+                    and mix_pl.detection_confidence is None
+                )
+            else:
+                mixed_ocr_verified = False
+
+            # 4. Detection failure (blank image) & EU M EV 332E explicit full-image fallback
+            blank_scene = np.full((300, 500, 3), 85, dtype=np.uint8)
+            plate_page.direct_crop_checkbox.setChecked(False)
+            plate_page.load_image_array(blank_scene, "frozen_blank_road.png")
+            plate_page.run_recognition()
+            _wait_plate_done()
+            blank_res = plate_page.current_result
+            no_plate_detection_status = blank_res.detection_status if blank_res is not None else None
+            fail_ok = bool(
+                blank_res is not None
+                and blank_res.detection_status == "FAILED"
+                and len(blank_res.plates) == 0
+                and plate_page.det_status_value.text() == "FAILED"
+            )
+
+            eu_crop = render_latin_plate_crop("M EV 332E", style="eu")
+            plate_page.direct_crop_checkbox.setChecked(True)
+            plate_page.load_image_array(eu_crop, "frozen_eu_fallback.png")
+            plate_page.run_recognition()
+            _wait_plate_done()
+            fb_res = plate_page.current_result
+            plate_page.direct_crop_checkbox.setChecked(False)
+            if fb_res is not None and len(fb_res.plates) >= 1:
+                fb_pl = fb_res.plates[0]
+                fallback_recognized_text = fb_pl.recognized_text
+                fallback_detection_status = fb_pl.detection_status
+                fb_ok = bool(
+                    fb_pl.detection_status == "FULL_IMAGE_FALLBACK"
+                    and fb_pl.detection_confidence is None
+                    and fb_pl.script_type == "LATIN"
+                    and "EV" in fb_pl.recognized_text
+                    and "332E" in fb_pl.recognized_text
+                    and any("fallback" in w.lower() for w in fb_pl.warnings)
+                    and plate_page.det_status_value.text() == "FULL_IMAGE_FALLBACK"
+                )
+            else:
+                fb_ok = False
+            detection_fallback_verified = bool(fail_ok and fb_ok)
+            bilingual_pipeline_verified = bool(
+                onnx_integrity_verified
+                and arabic_ocr_verified
+                and english_ocr_verified
+                and mixed_ocr_verified
+                and detection_fallback_verified
+                and plate_recognition_verified
+            )
 
         # Optional visual screenshot capture of the live Dashboard branding
         screenshot_out = os.environ.get("PIXELLAB_SELF_TEST_SCREENSHOT", "")
@@ -709,12 +842,27 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
             "onnx_integrity_verified": onnx_integrity_verified,
             "editor_studio_verified": editor_studio_verified,
             "plate_recognition_verified": plate_recognition_verified,
+            "arabic_ocr_verified": arabic_ocr_verified,
+            "english_ocr_verified": english_ocr_verified,
+            "mixed_ocr_verified": mixed_ocr_verified,
+            "detection_fallback_verified": detection_fallback_verified,
+            "bilingual_pipeline_verified": bilingual_pipeline_verified,
             "plate_sidebar_verified": plate_sidebar_verified,
             "plate_search_aliases_verified": plate_search_aliases_verified,
             "plate_missing_page_verified": plate_missing_page_verified,
             "plate_recognized_text": plate_recognized_text,
             "plate_ocr_confidence": plate_ocr_confidence,
             "plate_detection_confidence": plate_detection_confidence,
+            "english_recognized_text": english_recognized_text,
+            "english_script_type": english_script_type,
+            "english_ocr_confidence": english_ocr_confidence,
+            "english_detection_confidence": english_detection_confidence,
+            "mixed_recognized_text": mixed_recognized_text,
+            "mixed_script_type": mixed_script_type,
+            "mixed_ocr_confidence": mixed_ocr_confidence,
+            "fallback_recognized_text": fallback_recognized_text,
+            "fallback_detection_status": fallback_detection_status,
+            "no_plate_detection_status": no_plate_detection_status,
             "plate_timings_ms": plate_timings_ms,
             "plate_missing_handled": plate_missing_handled,
             "loaded": loaded,

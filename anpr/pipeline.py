@@ -3,7 +3,7 @@
 # SEARCH TAG: PX:ANPR:PIPELINE
 # PURPOSE: Orchestrate Stages 1-9 cleanly with replaceable detector/OCR interfaces.
 # ============================================================
-"""End-to-end 9-stage Arabic License Plate Recognition orchestrator."""
+"""End-to-end 9-stage bilingual Arabic & English License Plate Recognition orchestrator."""
 
 from __future__ import annotations
 
@@ -18,19 +18,34 @@ from anpr.input_validator import load_and_validate_image
 from anpr.model_manager import ModelManager
 from anpr.models import (
     BoundingBox,
+    DetectionStatus,
     PipelineResult,
     PlateDetection,
     PlateRecognitionResult,
+    RecognitionStatus,
 )
 from anpr.normalizer import normalize_plate_text
 from anpr.ocr_engine import ArabicOCREngine, PaddleOnnxArabicOCREngine
 from anpr.perspective import correct_plate_perspective
 from anpr.preprocessor import build_preprocessing_variants
-from anpr.validator import PlateFormatRule, EGYPT_STANDARD_RULES, validate_plate_text
+from anpr.validator import (
+    EGYPT_STANDARD_RULES,
+    PlateFormatRule,
+    ValidationProfile,
+    validate_plate_text,
+)
+
+
+def _source_to_detection_status(source: str) -> DetectionStatus:
+    if source == "manual":
+        return "MANUAL_ROI"
+    if source == "full_crop":
+        return "FULL_IMAGE_FALLBACK"
+    return "DETECTED"
 
 
 class ANPRPipeline:
-    """Modular, locally executable Arabic Vehicle License Plate Recognition pipeline."""
+    """Modular, locally executable bilingual Arabic/English ANPR pipeline."""
 
     def __init__(
         self,
@@ -39,6 +54,7 @@ class ANPRPipeline:
         model_manager: ModelManager | None = None,
         *,
         validation_rules: tuple[PlateFormatRule, ...] = EGYPT_STANDARD_RULES,
+        validation_profile: ValidationProfile = "auto",
     ) -> None:
         self.model_manager = model_manager or ModelManager()
         self.detector: PlateDetector = detector or YoloV9OnnxPlateDetector(
@@ -48,6 +64,7 @@ class ANPRPipeline:
             model_manager=self.model_manager
         )
         self.validation_rules = validation_rules
+        self.validation_profile: ValidationProfile = validation_profile
 
     def _process_single_detection(
         self,
@@ -58,6 +75,8 @@ class ANPRPipeline:
         *,
         enable_perspective: bool,
         low_conf_threshold: float,
+        abstain_threshold: float = 0.40,
+        validation_profile: ValidationProfile | None = None,
     ) -> PlateRecognitionResult:
         # Stage 3: Safe plate extraction
         crop, padded_bbox = extract_plate_crop(image, detection.bbox)
@@ -79,23 +98,60 @@ class ANPRPipeline:
         # Stage 5: Adaptive preprocessing variants
         variants = build_preprocessing_variants(persp.corrected_image)
 
-        # Stage 6: Arabic OCR recognition
+        # Stage 6: Bilingual Arabic/Latin OCR recognition
         ocr_res = self.ocr_engine.recognize(variants, is_arabic_plate=True)
 
-        # Stage 7: Arabic & digit normalization
+        # Stage 7: Script-aware normalization & preservation
         norm_res = normalize_plate_text(ocr_res.logical_text)
+        active_profile = validation_profile or self.validation_profile
 
-        # Stage 8: Format validation (never modifies OCR output)
-        val_res = validate_plate_text(norm_res, rules=self.validation_rules)
+        # Stage 8: Script-aware format validation (never modifies OCR output)
+        val_res = validate_plate_text(
+            norm_res,
+            rules=self.validation_rules,
+            profile=active_profile,
+        )
 
-        # Stage 9: Separate confidence & warning assembly
-        warnings: list[str] = list(ocr_res.warnings) + list(val_res.warnings)
+        # Stage 9: Separate confidence, abstention & warning assembly
+        # Operational abstention guard (< abstain_threshold); not calibrated on an external real-world dataset.
+        warnings: list[str] = []
+        det_status = _source_to_detection_status(detection.source)
+        if detection.source == "full_crop":
+            warnings.append(
+                "Full-image fallback active: vehicle plate localization was bypassed (no detection confidence)."
+            )
+        warnings.extend(ocr_res.warnings)
+        warnings.extend(val_res.warnings)
+
+        recognized_txt = (
+            norm_res.recognized_text
+            or norm_res.display_arabic_text
+            or norm_res.normalized_text
+        )
         low_conf = False
-        if ocr_res.confidence is None:
+        abstained = False
+        rec_status: RecognitionStatus = "RECOGNIZED"
+
+        if not recognized_txt:
             low_conf = True
+            abstained = True
+            rec_status = "UNREADABLE"
+            warnings.append("Plate crop contained no readable Arabic letters, Latin letters, or digits.")
+        elif ocr_res.confidence is None:
+            low_conf = True
+            rec_status = "LOW_CONFIDENCE"
             warnings.append("OCR confidence unavailable; verify recognized text manually.")
+        elif ocr_res.confidence < abstain_threshold:
+            low_conf = True
+            abstained = True
+            rec_status = "ABSTAINED"
+            warnings.append(
+                f"OCR confidence too low ({ocr_res.confidence * 100:.1f}% < "
+                f"{abstain_threshold * 100:.0f}%); abstaining from confirmation."
+            )
         elif ocr_res.confidence < low_conf_threshold:
             low_conf = True
+            rec_status = "LOW_CONFIDENCE"
             warnings.append(
                 f"Low OCR confidence ({ocr_res.confidence * 100:.1f}% < "
                 f"{low_conf_threshold * 100:.0f}%); manual review recommended."
@@ -130,6 +186,11 @@ class ANPRPipeline:
                 "perspective_corners": persp.corners,
                 "ocr_engine": ocr_res.engine_name,
             },
+            recognized_text=recognized_txt,
+            script_type=norm_res.script_type,
+            detection_status=det_status,
+            recognition_status=rec_status,
+            abstained=abstained,
         )
 
     def recognize_image(
@@ -139,9 +200,12 @@ class ANPRPipeline:
         conf_threshold: float = 0.25,
         enable_perspective: bool = True,
         low_conf_threshold: float = 0.65,
+        abstain_threshold: float = 0.40,
+        validation_profile: ValidationProfile | None = None,
     ) -> PipelineResult:
-        """Run full automatic detection + Arabic OCR on a vehicle image."""
+        """Run full automatic detection + bilingual OCR on a vehicle image."""
         t_total = time.perf_counter()
+        active_profile = validation_profile or self.validation_profile
 
         # Stage 1: Input validation
         t0 = time.perf_counter()
@@ -155,12 +219,14 @@ class ANPRPipeline:
 
         warnings: list[str] = []
         plates: list[PlateRecognitionResult] = []
+        det_status: DetectionStatus = "DETECTED"
         t2 = time.perf_counter()
 
         if not detections:
+            det_status = "FAILED"
             warnings.append(
-                "No license plate detected automatically. Use Manual Plate Selection "
-                "or enable Direct Plate Crop mode."
+                "Automatic plate localization failed (no license plate detected). "
+                "Draw a Manual Select region or enable Direct Plate Crop (Full-Image Fallback)."
             )
         else:
             for idx, det in enumerate(detections):
@@ -172,6 +238,8 @@ class ANPRPipeline:
                         detection=det,
                         enable_perspective=enable_perspective,
                         low_conf_threshold=low_conf_threshold,
+                        abstain_threshold=abstain_threshold,
+                        validation_profile=active_profile,
                     )
                 )
 
@@ -189,6 +257,8 @@ class ANPRPipeline:
             },
             detector_name=self.detector.name,
             ocr_engine_name=self.ocr_engine.name,
+            detection_status=det_status,
+            validation_profile=active_profile,
         )
 
     def recognize_manual_region(
@@ -198,9 +268,12 @@ class ANPRPipeline:
         *,
         enable_perspective: bool = True,
         low_conf_threshold: float = 0.65,
+        abstain_threshold: float = 0.40,
+        validation_profile: ValidationProfile | None = None,
     ) -> PipelineResult:
         """Run Stages 3-9 on a user-selected manual plate region."""
         t_total = time.perf_counter()
+        active_profile = validation_profile or self.validation_profile
         t0 = time.perf_counter()
         image, meta = load_and_validate_image(image_or_path)
         t_input = (time.perf_counter() - t0) * 1000.0
@@ -220,6 +293,8 @@ class ANPRPipeline:
             detection=det,
             enable_perspective=enable_perspective,
             low_conf_threshold=low_conf_threshold,
+            abstain_threshold=abstain_threshold,
+            validation_profile=active_profile,
         )
         t_ocr = (time.perf_counter() - t1) * 1000.0
 
@@ -236,6 +311,8 @@ class ANPRPipeline:
             },
             detector_name="Manual ROI Selection",
             ocr_engine_name=self.ocr_engine.name,
+            detection_status="MANUAL_ROI",
+            validation_profile=active_profile,
         )
 
     def recognize_plate_crop_directly(
@@ -244,9 +321,12 @@ class ANPRPipeline:
         *,
         enable_perspective: bool = True,
         low_conf_threshold: float = 0.65,
+        abstain_threshold: float = 0.40,
+        validation_profile: ValidationProfile | None = None,
     ) -> PipelineResult:
         """Run Stages 3-9 directly when the uploaded image is already a plate crop."""
         t_total = time.perf_counter()
+        active_profile = validation_profile or self.validation_profile
         t0 = time.perf_counter()
         image, meta = load_and_validate_image(image_or_path)
         t_input = (time.perf_counter() - t0) * 1000.0
@@ -254,7 +334,7 @@ class ANPRPipeline:
         det = PlateDetection(
             bbox=BoundingBox(0, 0, meta.width, meta.height),
             confidence=None,
-            label="Direct Plate Crop",
+            label="Full-Image Fallback",
             source="full_crop",
         )
         t1 = time.perf_counter()
@@ -265,6 +345,8 @@ class ANPRPipeline:
             detection=det,
             enable_perspective=enable_perspective,
             low_conf_threshold=low_conf_threshold,
+            abstain_threshold=abstain_threshold,
+            validation_profile=active_profile,
         )
         t_ocr = (time.perf_counter() - t1) * 1000.0
 
@@ -272,13 +354,17 @@ class ANPRPipeline:
             source_path=meta.source_path,
             image_metadata=meta,
             plates=[plate],
-            warnings=[],
+            warnings=[
+                "Direct Plate Crop (Full-Image Fallback): automatic vehicle plate localization was bypassed."
+            ],
             timings_ms={
                 "input_validation_ms": t_input,
                 "plate_detection_ms": 0.0,
                 "ocr_and_postprocess_ms": t_ocr,
                 "total_ms": (time.perf_counter() - t_total) * 1000.0,
             },
-            detector_name="Direct Plate Crop",
+            detector_name="Direct Plate Crop (Full-Image Fallback)",
             ocr_engine_name=self.ocr_engine.name,
+            detection_status="FULL_IMAGE_FALLBACK",
+            validation_profile=active_profile,
         )
