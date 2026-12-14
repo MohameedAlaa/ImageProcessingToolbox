@@ -75,23 +75,27 @@ def test_sidebar_applied_ai_registration_and_workspace_isolation(qt_app: QApplic
     assert "plate_recognition" not in window.tool_ids
     assert len(APPLIED_AI_WORKSPACES) == 1
 
-    # Dedicated APPLIED AI section positioned after the 9 academic categories
+    # Permanent 3-workspace switcher includes Dashboard, Editor Studio, and Arabic Plate OCR
+    assert tuple(window._workspace_buttons.keys()) == (
+        "dashboard",
+        "editor_studio",
+        "plate_recognition",
+    )
     assert "applied_ai" in window._category_headers
     hdr = window._category_headers["applied_ai"]
     assert hdr.text() == "APPLIED AI"
-    assert not hdr.isHidden()
 
     btn = window._nav_buttons["plate_recognition"]
+    assert btn is window._workspace_buttons["plate_recognition"]
     assert btn.isEnabled()
     assert btn.text().strip() == "Arabic Plate OCR"
     assert not btn.isHidden()
 
+    # Dashboard contextual sidebar must NOT contain academic APPLIED AI duplicates; OCR has its own context
     nav_container = window.sidebar_scroll_area.widget()
     nav_layout = nav_container.layout()
-    last_academic_idx = nav_layout.indexOf(window._nav_buttons["threshold_segmentation"])
-    applied_hdr_idx = nav_layout.indexOf(hdr)
-    applied_btn_idx = nav_layout.indexOf(btn)
-    assert last_academic_idx < applied_hdr_idx < applied_btn_idx
+    assert nav_layout.indexOf(hdr) == -1
+    assert window._ocr_nav_scroll.widget().layout().indexOf(hdr) >= 0
 
     # Startup must NOT eagerly load ONNX sessions
     page = window.plate_recognition_page
@@ -99,20 +103,22 @@ def test_sidebar_applied_ai_registration_and_workspace_isolation(qt_app: QApplic
     assert page.pipeline.ocr_engine._det_session is None  # type: ignore[attr-defined]
     assert page.pipeline.ocr_engine._rec_session is None  # type: ignore[attr-defined]
 
-    # Clicking sidebar button opens PlateRecognitionPage & updates breadcrumb/active state
+    # Clicking sidebar button opens PlateRecognitionPage, switches contextual sidebar, & updates breadcrumb
     btn.click()
     qt_app.processEvents()
     assert window._active_key == "plate_recognition"
+    assert window.active_workspace == "plate_recognition"
+    assert window.sidebar_context_stack.currentIndex() == 2
     assert window.stack.currentWidget() is page
     assert window._breadcrumb_label.text() == "Arabic Plate OCR"
     assert btn.property("active") == "true"
 
-    # Sidebar filtering finds APPLIED AI & Arabic Plate OCR for key queries
-    for q in ("ocr", "applied ai", "anpr", "arabic", "plate"):
-        window.sidebar_search_input.setText(q)
-        qt_app.processEvents()
-        assert not hdr.isHidden(), f"APPLIED AI header hidden for sidebar query {q!r}"
-        assert not btn.isHidden(), f"Arabic Plate OCR hidden for sidebar query {q!r}"
+    # Switching back to Dashboard restores academic sidebar filter and search
+    window.navigate_to("dashboard")
+    assert window.sidebar_context_stack.currentIndex() == 0
+    window.sidebar_search_input.setText("sobel")
+    qt_app.processEvents()
+    assert not window._nav_buttons["sobel_horizontal"].isHidden()
     window.sidebar_search_input.clear()
     qt_app.processEvents()
 
@@ -241,10 +247,8 @@ def test_capture_navigation_and_search_visual_qa_screenshots(
     window.show()
     qt_app.processEvents()
 
-    # 1. Sidebar showing APPLIED AI section and Arabic Plate OCR (scrolled to bottom)
-    window.sidebar_scroll_area.verticalScrollBar().setValue(
-        window.sidebar_scroll_area.verticalScrollBar().maximum()
-    )
+    # 1. Sidebar showing permanent Workspaces switcher with Arabic Plate OCR
+    window.sidebar_scroll_area.verticalScrollBar().setValue(0)
     qt_app.processEvents()
     window.grab().save(str(shot_dir / "01_sidebar_applied_ai_section.png"))
 
