@@ -2,7 +2,7 @@
 
 ## 1. Feature Overview
 
-PixelLab includes a dedicated, locally executable **Bilingual Arabic & English Vehicle License Plate Recognition** workspace (`Arabic Plate OCR`) supporting Arabic plates (including Egyptian formats), English/Latin plates (`A–Z`, `0–9`), and mixed-script plates while keeping normalization and validation extensible.
+PixelLab includes a dedicated, locally executable **Bilingual Arabic & English Vehicle License Plate Recognition** workspace (**`Plate OCR`** — keeping legacy `"Arabic Plate OCR"` search aliases) supporting Arabic plates (including Egyptian formats), English/Latin plates (`A–Z`, `0–9`), and mixed-script plates while keeping normalization and validation extensible.
 
 It is an **Applied AI and Computer Vision** workspace completely isolated from the 18 completed academic Labs, the 33 academic Toolbox operations across 9 categories, and the independent Editor Studio workspace. All detection, preprocessing, and Arabic OCR inference run **100% locally offline** on CPU using **ONNX Runtime** without uploading user images to external services.
 

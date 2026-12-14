@@ -1,15 +1,15 @@
 # PixelLab | Image Processing Toolbox
 
-A modern **PySide6** desktop workstation implementing classical digital image processing algorithms from **11 authoritative C++ OpenCV source files** and **18 Digital Image Processing Labs** in clean, modular Python — organized around three permanent top-level workspaces: **Dashboard** (33 academic operations across 9 categories), **Editor Studio** (contextual three-column editor with standalone Noise synthesis and 25 classic operations), and **Arabic Plate OCR** (offline Applied AI bilingual Arabic & English ANPR).
+A modern **PySide6** desktop workstation implementing classical digital image processing algorithms from **11 authoritative C++ OpenCV source files** and **18 Digital Image Processing Labs** in clean, modular Python — organized around three permanent top-level workspaces: **Dashboard** (33 academic operations across 9 categories), **Editor Studio** (contextual three-column editor with standalone Noise synthesis and 25 classic operations), and **Plate OCR** (offline Applied AI bilingual Arabic & English ANPR).
 
 ![PixelLab Dashboard](docs/screenshots/pixellab_dashboard.png)
 
 ## Highlights & Capabilities
 
 ### 0. Unified 3-Workspace Navigation & Global Search (`Ctrl+K`)
-- **Permanent Top-Level Workspace Switcher (`ui/main_window.py`):** Always-accessible switcher across **Dashboard**, **Editor Studio**, and **Arabic Plate OCR**, isolating `core.ImageState`, `editor.EditorDocument`, and `anpr/` state across workspace transitions.
-- **Contextual Left Sidebar:** Dynamically adapts to the active workspace — collapsible 9-category / 33-operation Toolbox browser in **Dashboard**, 5 grouped Editor tool sections (`Canvas`, `Geometry`, `Adjustments`, `Effects`, `Classic Processing`) in **Editor Studio**, and offline ANPR quick actions in **Arabic Plate OCR**.
-- **Global Command Palette (`Ctrl+K`):** Multi-word search across Dashboard tools, Editor Studio tools (`Noise`, `Light & Color`, `Crop`, `Selection`, `History`, and the 25 `PixelLab Ops`), and **Arabic Plate OCR** aliases.
+- **Permanent Top-Level Workspace Switcher (`ui/main_window.py`):** Always-accessible switcher across **Dashboard**, **Editor Studio**, and **Plate OCR**, isolating `core.ImageState`, `editor.EditorDocument`, and `anpr/` state across workspace transitions, with a clean `58 px` collapsed icon-rail mode.
+- **Contextual Left Sidebar:** Dynamically adapts to the active workspace — collapsible 9-category / 33-operation Toolbox browser in **Dashboard**, 5 grouped Editor tool sections (`Canvas`, `Geometry`, `Adjustments`, `Effects`, `Classic Processing`) in **Editor Studio**, and offline ANPR quick actions in **Plate OCR**.
+- **Global Command Palette (`Ctrl+K`):** Multi-word search across Dashboard tools, Editor Studio tools (`Noise`, `Light & Color`, `Crop`, `Selection`, `History`, and the 25 `PixelLab Ops`), and **Plate OCR** (including backward-compatible `"Arabic Plate OCR"` aliases).
 
 ### 1. Academic Image Processing Toolbox (33 Modules · 9 Categories)
 - **Image Basics (`3`):** `image_info`, `grayscale_conversion`, `min_max_intensity`
@@ -31,13 +31,13 @@ A modern **PySide6** desktop workstation implementing classical digital image pr
 
 ![Editor Studio Noise Tool](docs/screenshots/pixellab_editor_noise.png)
 
-- **Modernized PixelLab Ops Inspector (25 Operations):** Compact header, live multi-word operation search, category filter (`All Categories (25)` + 7 category counts), synchronized scrollable operation list, concise compatibility badges (`Selection OK` / `Full Image Only`), collapsible monospace Formula & Kernel details, scope selector, optional Auto Preview, and direct reuse of `editor/operation_adapter.py`.
+- **Categorized PixelLab Ops Inspector (25 Operations across 9 Categories):** Dashboard-aligned expandable accordion inside the Right Inspector `Ops` tab (`Image Basics` [3], `Geometric Transformations` [5], `Histogram Processing` [2], `Intensity Transformations` [5], `Smoothing Filters` [4], `Edge Detection` [5], `Frequency Domain` [1], plus restrained `0`-op notes for `Morphological Operations` and `Segmentation`), live multi-word search auto-expanding matches while preserving pre-search states, and a dedicated Operation Detail view (`← Back to Operations`) with parameter controls, compatibility badges (`RGB + Grayscale` / `Grayscale`, `Selection OK` / `Full Image Only`), collapsible monospace Formula & Kernel details, Processing Scope selector, optional Auto Preview, and direct reuse of `editor/operation_adapter.py`.
 
 ![Editor Studio PixelLab Ops](docs/screenshots/pixellab_editor_ops.png)
 
 ### 3. Applied AI — Bilingual Arabic & English License Plate Recognition (`anpr/`)
 ![Arabic Plate OCR Workspace](docs/screenshots/pixellab_arabic_ocr_result.png)
-- Completely isolated offline workspace under **`APPLIED AI → Arabic Plate OCR`**, running 100% locally on CPU via **ONNX Runtime** (`YOLOv9-T-384` plate detector + `PP-OCRv5` DBNet text detector + `PP-OCRv5` bilingual Arabic/Latin CTC recognizer with 747-token multilingual dictionary).
+- Completely isolated offline workspace under **`APPLIED AI → Plate OCR`**, running 100% locally on CPU via **ONNX Runtime** (`YOLOv9-T-384` plate detector + `PP-OCRv5` DBNet text detector + `PP-OCRv5` bilingual Arabic/Latin CTC recognizer with 747-token multilingual dictionary).
 - Automatic script identification (`ARABIC`, `LATIN`, `MIXED`, `UNKNOWN`), dynamic Qt RTL/LTR layout switching, height-proportional DBNet unclipping + overlap deduplication + row-by-row LTR reading order for English/Mixed plates alongside RTL ordering for Arabic, explicit detection status (`DETECTED`, `FAILED`, `MANUAL_ROI`, `FULL_IMAGE_FALLBACK`), operational abstention (`ABSTAINED` / `UNREADABLE`), script-aware normalization preserving visually ambiguous glyphs (`O/0`, `I/1`, `B/8`, `S/5`, `Z/2`, `ح/ج`, `ت/ب`), selectable validation profiles (`Auto`, `Egyptian Arabic`, `International Latin`, `None`), manual ROI selection, and editable results preserving raw OCR output. See [ARABIC_PLATE_RECOGNITION.md](ARABIC_PLATE_RECOGNITION.md).
 
 ## Architecture Overview
@@ -59,7 +59,7 @@ ImageProcessingToolbox/
 ├── packaging/                    # Icon generator, build, install, uninstall PowerShell scripts
 ├── ui/                           # PySide6 theme, widgets, Dashboard, 33 tool pages, Editor, ANPR
 ├── docs/                         # Concepts guide, code discussion index, Q&A, Visual QA screenshots
-└── tests/                        # 24 pytest suites (unit, integration, Noise, navigation, GUI, real-ONNX)
+└── tests/                        # 25 pytest suites (unit, integration, Noise, UI/UX, navigation, GUI, real-ONNX)
 ```
 
 ## Installation & Launch
@@ -77,7 +77,7 @@ ImageProcessingToolbox/
    python main.py
    ```
 
-4. Run the full test suite (`263` tests across unit, Editor, Noise, navigation, GUI, real-ONNX bilingual ANPR, and audit regressions):
+4. Run the full test suite (`267` tests across unit, Editor, Noise, UI/UX audit, navigation, GUI, real-ONNX bilingual ANPR, and audit regressions):
 
    ```powershell
    python -m pytest -v
@@ -85,9 +85,9 @@ ImageProcessingToolbox/
 
 ## Keyboard Shortcuts
 
-- `Ctrl+O`: Load an image into the active workspace (`Toolbox`, `Editor Studio`, or `Arabic Plate OCR`)
+- `Ctrl+O`: Load an image into the active workspace (`Toolbox`, `Editor Studio`, or `Plate OCR`)
 - `Ctrl+K`: Open Quick Tool Search command palette (multi-word search across all 33 tools & workspaces)
-- `F5`: Run / Recalculate the active Toolbox operation or start `Arabic Plate OCR` recognition
+- `F5`: Run / Recalculate the active Toolbox operation or start `Plate OCR` recognition
 - `Ctrl+S`: Export the processed, edited, or recognized output
 - `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`: Undo / Redo inside Editor Studio
 - `Escape`: Cancel active Editor preview, Crop frame, or Selection mask

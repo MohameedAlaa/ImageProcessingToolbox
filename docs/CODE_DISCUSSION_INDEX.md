@@ -73,7 +73,7 @@
 | Editor Selection & Masks | `PX:EDITOR:SELECTION` | `editor/selection.py` | `SelectionState`, `build_selection_mask()`, `composite_with_mask()` |
 | Editor Basic Edits | `PX:EDITOR:BASIC_EDITS` | `editor/basic_edits.py` | `AdjustmentParams` (9 controls), `apply_adjustments()`, `crop_image()`, `rotate_free()` |
 | Editor Noise Engine | `PX:EDITOR:NOISE` | `editor/noise.py` | `NoiseParams`, `apply_noise()`, `generate_random_seed()`, `validate_noise_params()` (Gaussian, S&P, Uniform, Speckle) |
-| Editor 25-Operation Adapter | `PX:EDITOR:OPERATION_ADAPTER` | `editor/operation_adapter.py` | `EDITOR_OPERATIONS`, `execute_editor_operation()`, `search_editor_operations()` |
+| Editor 25-Operation Adapter | `PX:EDITOR:OPERATION_ADAPTER` | `editor/operation_adapter.py` | `EDITOR_OPERATIONS`, `EDITOR_DASHBOARD_CATEGORIES`, `list_operations_by_dashboard_category()`, `execute_editor_operation()`, `search_editor_operations()` |
 | Editor Interactive Canvas | `PX:GUI:EDITOR:CANVAS` | `ui/editor/editor_canvas.py` | `EditorCanvas` (empty CTA, zoom/pan, aspect crop, selection, cursors, Before/After) |
 | Editor Studio Workspace | `PX:GUI:EDITOR_STUDIO` | `ui/pages/editor_page.py` | `EditorStudioPage`, `EditorExportDialog`, `_EditorOpTask`, `_EditorNoiseTask` (3-column workspace, Noise & Ops) |
 | ANPR Domain Exceptions & Models | `PX:ANPR:EXCEPTIONS`, `PX:ANPR:MODELS` | `anpr/exceptions.py`, `anpr/models.py` | `BoundingBox`, `PlateRecognitionResult`, `PipelineResult` |
