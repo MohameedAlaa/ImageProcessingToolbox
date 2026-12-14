@@ -711,9 +711,11 @@ def search_editor_operations(
     query: str,
     category: str | None = None,
 ) -> list[EditorOperationSpec]:
-    """Filter the 25 existing Editor operations by case-insensitive keyword/title/category."""
+    """Filter the 25 existing Editor operations by phrase, multi-word tokens, and aliases."""
     q = query.strip().lower()
-    results: list[EditorOperationSpec] = []
+    tokens = [tok for tok in q.split() if tok]
+    scored: list[tuple[int, int, EditorOperationSpec]] = []
+    order_idx = 0
     for cat in EDITOR_CATEGORY_ORDER:
         if category and category != "ALL" and cat != category:
             continue
@@ -721,14 +723,27 @@ def search_editor_operations(
             if spec.category != cat:
                 continue
             if not q:
-                results.append(spec)
+                scored.append((0, order_idx, spec))
+                order_idx += 1
                 continue
+            title_l = spec.title.lower()
+            cat_l = spec.category.lower()
+            sum_l = spec.summary.lower()
+            kw_l = spec.keywords.lower()
             haystack = " ".join(
-                (spec.title, spec.category, spec.summary, spec.source_file, spec.keywords, spec.tool_id)
-            ).lower()
-            if q in haystack:
-                results.append(spec)
-    return results
+                (title_l, cat_l, sum_l, spec.source_file.lower(), kw_l, spec.tool_id.lower())
+            )
+            if q in title_l:
+                score = 0 if title_l.startswith(q) else 1
+                scored.append((score, order_idx, spec))
+            elif q in haystack:
+                scored.append((2, order_idx, spec))
+            elif len(tokens) > 1 and all(tok in haystack for tok in tokens):
+                score = 1 if all(tok in title_l for tok in tokens) else 3
+                scored.append((score, order_idx, spec))
+            order_idx += 1
+    scored.sort(key=lambda item: (item[0], item[1]))
+    return [spec for _, _, spec in scored]
 
 
 def _resolve_params(spec: EditorOperationSpec, overrides: dict[str, Any] | None) -> dict[str, Any]:

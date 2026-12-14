@@ -19,6 +19,15 @@ from editor.basic_edits import (
     rotate_free,
 )
 from editor.document import EditorDocument, HistoryEntry
+from editor.noise import (
+    NOISE_MODEL_SPECS,
+    NOISE_TYPES,
+    NoiseParams,
+    NoiseType,
+    apply_noise,
+    generate_random_seed,
+    validate_noise_params,
+)
 from editor.operation_adapter import (
     EDITOR_OPERATIONS,
     EditorOpExecutionResult,
@@ -47,10 +56,15 @@ __all__ = [
     "HistoryEntry",
     "INTERPOLATION_MAP",
     "MAX_FEATHER_RADIUS",
+    "NOISE_MODEL_SPECS",
+    "NOISE_TYPES",
+    "NoiseParams",
+    "NoiseType",
     "ParamSpec",
     "SelectionShape",
     "SelectionState",
     "apply_adjustments",
+    "apply_noise",
     "build_selection_mask",
     "clamp_selection",
     "composite_with_mask",
@@ -58,6 +72,7 @@ __all__ = [
     "execute_editor_operation",
     "flip_horizontal",
     "flip_vertical",
+    "generate_random_seed",
     "get_editor_operation",
     "list_operations_by_category",
     "resize_image",
@@ -66,5 +81,6 @@ __all__ = [
     "rotate_90_cw",
     "rotate_free",
     "search_editor_operations",
+    "validate_noise_params",
 ]
 

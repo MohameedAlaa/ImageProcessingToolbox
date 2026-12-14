@@ -411,6 +411,144 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
             and expected_rot_shape is not None
             and tb_after_send.shape == expected_rot_shape
         )
+
+        # Verify Workspace Navigation, 3-Column Editor Redesign, Noise Tool (4 models), and Redesigned PixelLab Ops
+        from editor import (
+            EDITOR_OPERATIONS,
+            NOISE_TYPES,
+            NoiseParams,
+            apply_noise,
+        )
+
+        ws_nav_ok = bool(
+            tuple(window._workspace_buttons.keys()) == ("dashboard", "editor_studio", "plate_recognition")
+            and window.active_workspace == "editor_studio"
+            and window.sidebar_context_stack.currentIndex() == 1
+        )
+        window.navigate_to("dashboard")
+        ws_nav_ok = ws_nav_ok and (
+            window.active_workspace == "dashboard" and window.sidebar_context_stack.currentIndex() == 0
+        )
+        window.navigate_to("editor_studio")
+        ws_nav_ok = ws_nav_ok and (
+            window.active_workspace == "editor_studio" and window.sidebar_context_stack.currentIndex() == 1
+        )
+
+        # Editor 3-column layout, Inspector toggle & tool routing across all destinations
+        ed_page.btn_toggle_inspector.setChecked(False)
+        app.processEvents()
+        insp_collapse_ok = ed_page.inspector_panel.isHidden()
+        ed_page.btn_toggle_inspector.setChecked(True)
+        app.processEvents()
+        insp_collapse_ok = insp_collapse_ok and (not ed_page.inspector_panel.isHidden())
+
+        routing_ok = True
+        for tkey, exp_tab, exp_stack in (
+            ("pan", 0, 0),
+            ("crop", 0, 1),
+            ("rotate", 0, 2),
+            ("flip", 0, 3),
+            ("resize", 0, 4),
+            ("select", 0, 5),
+            ("noise", 0, 6),
+        ):
+            ed_page.select_tool(tkey)
+            if ed_page.inspector_tabs.currentIndex() != exp_tab or ed_page.tool_props_stack.currentIndex() != exp_stack:
+                routing_ok = False
+                break
+        ed_page.select_tool("adjust")
+        routing_ok = routing_ok and ed_page.inspector_tabs.currentIndex() == 1
+        ed_page.select_tool("ops")
+        routing_ok = routing_ok and ed_page.inspector_tabs.currentIndex() == 2
+        ed_page.select_tool("history")
+        routing_ok = routing_ok and ed_page.inspector_tabs.currentIndex() == 3
+        editor_redesign_verified = bool(ws_nav_ok and insp_collapse_ok and routing_ok)
+
+        # Noise Tool: 4 models, stable preview seed, New Random Sample, Apply == preview, Undo/Redo, Selection + Alpha
+        bgra_noise_src = np.full((64, 80, 4), 110, dtype=np.uint8)
+        bgra_noise_src[:, :, 3] = 205
+        ed_page.load_image_array(bgra_noise_src, "frozen_noise.png")
+        ed_page.select_tool("noise")
+        ed_page.noise_live_preview_chk.setChecked(False)
+
+        models_ok = (
+            "noise" not in window.tool_ids
+            and "noise" not in EDITOR_OPERATIONS
+            and tuple(NOISE_TYPES) == ("gaussian", "salt_pepper", "uniform", "speckle")
+        )
+        for nt in NOISE_TYPES:
+            out_m = apply_noise(bgra_noise_src, NoiseParams(noise_type=nt), seed=19)
+            if out_m.shape != bgra_noise_src.shape or not np.array_equal(out_m[:, :, 3], bgra_noise_src[:, :, 3]):
+                models_ok = False
+
+        ed_page.set_noise_type("gaussian")
+        ed_page.noise_gauss_sigma_spin.setValue(20.0)
+        ed_page.preview_noise()
+        p20a = ed_page.document.get_display_image()
+        ed_page.noise_gauss_sigma_spin.setValue(40.0)
+        ed_page.preview_noise()
+        p40 = ed_page.document.get_display_image()
+        ed_page.noise_gauss_sigma_spin.setValue(20.0)
+        ed_page.preview_noise()
+        p20b = ed_page.document.get_display_image()
+        stable_seed_ok = bool(
+            p20a is not None
+            and p40 is not None
+            and p20b is not None
+            and np.array_equal(p20a, p20b)
+            and not np.array_equal(p20a, p40)
+        )
+
+        ed_page.resample_noise()
+        p_resamp = ed_page.document.get_display_image()
+        resample_ok = bool(p_resamp is not None and not np.array_equal(p_resamp, p20b))
+        ed_page.apply_noise()
+        applied_noise = ed_page.document.get_working_image()
+        apply_exact_ok = bool(applied_noise is not None and p_resamp is not None and np.array_equal(applied_noise, p_resamp))
+        noise_undo_ok = bool(
+            ed_page.undo()
+            and np.array_equal(ed_page.document.get_working_image(), bgra_noise_src)
+            and ed_page.redo()
+            and np.array_equal(ed_page.document.get_working_image(), applied_noise)
+        )
+        ed_page.undo()
+        ed_page.document.set_selection(SelectionState(shape="ellipse", x=12, y=10, width=40, height=34, feather_radius=3))
+        ed_page.set_noise_type("salt_pepper")
+        ed_page.noise_sp_density_spin.setValue(0.30)
+        ed_page.preview_noise()
+        ed_page.apply_noise()
+        sel_noise_out = ed_page.document.get_working_image()
+        noise_sel_alpha_ok = bool(
+            sel_noise_out is not None
+            and np.array_equal(sel_noise_out[:5, :], bgra_noise_src[:5, :])
+            and np.array_equal(sel_noise_out[:, :, 3], bgra_noise_src[:, :, 3])
+        )
+        noise_verified = bool(
+            models_ok and stable_seed_ok and resample_ok and apply_exact_ok and noise_undo_ok and noise_sel_alpha_ok
+        )
+
+        # Redesigned PixelLab Ops (25): categories, multi-word search, formula box, scope gating, execution
+        ed_page.select_tool("ops")
+        ed_page.op_search_input.setText("ideal dft")
+        app.processEvents()
+        ops_search_ok = ed_page.op_combo.count() == 1 and ed_page.op_combo.currentData() == "ideal_low_pass_dft"
+        ed_page.op_search_input.clear()
+        ed_page.select_operation("rotation")
+        ops_gate_ok = not ed_page.scope_sel_radio.isEnabled()
+        ed_page.btn_toggle_op_details.setChecked(True)
+        ops_formula_ok = not ed_page.op_details_box.isHidden()
+        ed_page.btn_toggle_op_details.setChecked(False)
+        ed_page.select_operation("negative")
+        ops_run_ok = ed_page.preview_selected_operation() and ed_page.apply_preview()
+        ops_redesign_verified = bool(
+            len(EDITOR_OPERATIONS) == 25
+            and ed_page.op_category_combo.count() == 8
+            and ops_search_ok
+            and ops_gate_ok
+            and ops_formula_ok
+            and ops_run_ok
+        )
+
         editor_studio_verified = bool(
             ed_loaded
             and ed_isolated
@@ -437,12 +575,16 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
         plate_detection_confidence = None
         plate_timings_ms = None
         plate_missing_handled = None
+        onnx_integrity_verified = None
         if plate_img_path:
             import tempfile
             from anpr.exceptions import ModelNotFoundError
             from anpr.model_manager import ModelManager
             from anpr.pipeline import ANPRPipeline
             from ui.pages.plate_recognition_page import PlateRecognitionPage
+
+            real_mgr = ModelManager()
+            onnx_integrity_verified = real_mgr.all_models_available(verify_hash=True)
 
             with tempfile.TemporaryDirectory() as empty_dir:
                 try:
@@ -560,6 +702,11 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
             ),
             "screenshot_path": screenshot_saved,
             "editor_screenshot_path": editor_shot_saved,
+            "workspace_navigation_verified": ws_nav_ok,
+            "editor_redesign_verified": editor_redesign_verified,
+            "noise_verified": noise_verified,
+            "ops_redesign_verified": ops_redesign_verified,
+            "onnx_integrity_verified": onnx_integrity_verified,
             "editor_studio_verified": editor_studio_verified,
             "plate_recognition_verified": plate_recognition_verified,
             "plate_sidebar_verified": plate_sidebar_verified,

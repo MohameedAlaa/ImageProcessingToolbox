@@ -49,6 +49,14 @@ from PySide6.QtWidgets import (
 from core.image_io import SUPPORTED_EXTENSIONS, load_image
 from editor import basic_edits
 from editor.document import EditorDocument
+from editor.noise import (
+    NOISE_MODEL_SPECS,
+    NOISE_TYPES,
+    NoiseParams,
+    NoiseType,
+    apply_noise as run_noise_engine,
+    generate_random_seed,
+)
 from editor.operation_adapter import (
     EDITOR_CATEGORY_ORDER,
     DFTCacheSlot,
@@ -72,8 +80,10 @@ _TOOL_LABELS: dict[str, str] = {
     "rotate": "Rotate (R)",
     "flip": "Flip (F)",
     "resize": "Resize (S)",
+    "noise": "Noise (N)",
     "adjust": "Adjustments (A)",
     "ops": "PixelLab Ops (P)",
+    "history": "History",
 }
 
 _TOOL_STACK_INDEX: dict[str, int] = {
@@ -83,7 +93,10 @@ _TOOL_STACK_INDEX: dict[str, int] = {
     "flip": 3,
     "resize": 4,
     "select": 5,
+    "noise": 6,
 }
+
+_NOISE_DEFAULT_PARAMS = NoiseParams()
 
 _ASYNC_PIXEL_THRESHOLD: int = 1_000_000
 
@@ -160,6 +173,43 @@ class _EditorOpTask(QRunnable):
                     dft_source_token=self._dft_source_token,
                 )
             self.signals.finished.emit(self._token, self._commit, res, "")
+        except Exception as exc:  # noqa: BLE001
+            self.signals.finished.emit(self._token, self._commit, None, str(exc))
+
+
+class _EditorNoiseTask(QRunnable):
+    """Background worker executing large-image Noise previews/commits off the GUI thread."""
+
+    def __init__(
+        self,
+        token: int,
+        commit: bool,
+        image: np.ndarray,
+        params: NoiseParams,
+        selection: SelectionState | None,
+        seed: int,
+        doc_revision: int,
+    ) -> None:
+        super().__init__()
+        self.signals = _EditorOpSignals()
+        self._token = token
+        self._commit = commit
+        self._image = image
+        self._params = params
+        self._selection = selection
+        self._seed = seed
+        self._doc_revision = doc_revision
+
+    def run(self) -> None:
+        try:
+            out = run_noise_engine(
+                self._image,
+                self._params,
+                selection=self._selection,
+                seed=self._seed,
+            )
+            payload = (self._doc_revision, self._params, self._seed, self._selection, out)
+            self.signals.finished.emit(self._token, self._commit, payload, "")
         except Exception as exc:  # noqa: BLE001
             self.signals.finished.emit(self._token, self._commit, None, str(exc))
 
@@ -370,6 +420,7 @@ class EditorStudioPage(QWidget):
     status_message = Signal(str)
     send_to_toolbox_requested = Signal(object, str)
     document_changed = Signal()
+    active_tool_changed = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -382,21 +433,40 @@ class EditorStudioPage(QWidget):
         self._last_op_result: EditorOpExecutionResult | None = None
         self._current_tool_id: str = "traditional_filter"
         self._active_rail_tool: str = "pan"
+        self._last_tool_tab_key: str = "pan"
+        self.tool_rail_buttons: dict[str, QPushButton] = {}
         self._param_widgets: dict[str, tuple[ParamSpec, Any]] = {}
         self._adj_controls: dict[str, tuple[QSlider, Any, float]] = {}
         self._adj_labels: dict[str, QLabel] = {}
         self._adj_reset_btns: dict[str, QPushButton] = {}
-        self._pending_tasks: list[_EditorOpTask] = []
+        self._pending_tasks: list[QRunnable] = []
+
+        # Dedicated Noise preview state (stable seed per preview session; never accumulates)
+        self._noise_preview_seed: int = generate_random_seed()
+        self._noise_preview_active: bool = False
+        self._noise_preview_cache: (
+            tuple[int, NoiseParams, int, SelectionState, np.ndarray] | None
+        ) = None
 
         self._adj_timer = QTimer(self)
         self._adj_timer.setSingleShot(True)
         self._adj_timer.setInterval(40)
         self._adj_timer.timeout.connect(self._run_adjustment_preview)
 
+        self._noise_timer = QTimer(self)
+        self._noise_timer.setSingleShot(True)
+        self._noise_timer.setInterval(45)
+        self._noise_timer.timeout.connect(self._run_noise_preview_debounced)
+
         self._dft_slider_timer = QTimer(self)
         self._dft_slider_timer.setSingleShot(True)
         self._dft_slider_timer.setInterval(35)
         self._dft_slider_timer.timeout.connect(self._on_dft_slider_debounce)
+
+        self._op_auto_timer = QTimer(self)
+        self._op_auto_timer.setSingleShot(True)
+        self._op_auto_timer.setInterval(50)
+        self._op_auto_timer.timeout.connect(self._on_btn_op_preview)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -404,27 +474,24 @@ class EditorStudioPage(QWidget):
 
         root.addWidget(self._build_top_toolbar())
 
-        body_row = QHBoxLayout()
-        body_row.setContentsMargins(0, 0, 0, 0)
-        body_row.setSpacing(0)
-        body_row.addWidget(self._build_left_tool_rail())
-
         self.workspace_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.workspace_splitter.setChildrenCollapsible(False)
         self.workspace_splitter.setHandleWidth(6)
 
-        self.workspace_splitter.addWidget(self._build_center_area())
-        self.workspace_splitter.addWidget(self._build_right_inspector())
+        self.center_area = self._build_center_area()
+        self.inspector_panel = self._build_right_inspector()
+        self.workspace_splitter.addWidget(self.center_area)
+        self.workspace_splitter.addWidget(self.inspector_panel)
         self.workspace_splitter.setStretchFactor(0, 7)
         self.workspace_splitter.setStretchFactor(1, 3)
-        self.workspace_splitter.setSizes([640, 336])
+        self.workspace_splitter.setSizes([680, 340])
 
-        body_row.addWidget(self.workspace_splitter, stretch=1)
-        root.addLayout(body_row, stretch=1)
+        root.addWidget(self.workspace_splitter, stretch=1)
 
         self._register_editor_shortcuts()
         self._sync_ui_state()
         self._populate_operation_params(self._current_tool_id)
+        self._sync_noise_ui_metadata()
 
     # ------------------------------------------------------------------
     # Top Toolbar, Left Tool Rail, Center Canvas, Contextual Right Inspector
@@ -550,57 +617,53 @@ class EditorStudioPage(QWidget):
         )
         self.btn_export.clicked.connect(self.export_dialog)
         layout.addWidget(self.btn_export)
+
+        self.btn_toggle_inspector = _mk_btn(
+            "",
+            "panel_right",
+            "Show or hide the Right Inspector panel",
+            variant="segment",
+            icon_only=True,
+            checkable=True,
+        )
+        self.btn_toggle_inspector.setChecked(True)
+        self.btn_toggle_inspector.toggled.connect(self.set_inspector_visible)
+        layout.addWidget(self.btn_toggle_inspector)
         return bar
 
-    def _build_left_tool_rail(self) -> QFrame:
-        rail = QFrame()
-        rail.setObjectName("Sidebar")
-        rail.setFixedWidth(50)
-        layout = QVBoxLayout(rail)
-        layout.setContentsMargins(7, 10, 7, 10)
-        layout.setSpacing(5)
+    def bind_external_nav_buttons(self, buttons: dict[str, QPushButton]) -> None:
+        """Bind contextual Editor navigation buttons from MainWindow sidebar."""
+        self.tool_rail_buttons = dict(buttons)
+        self._sync_external_nav_highlight()
+        has_img = self.document.has_image()
+        for key, btn in self.tool_rail_buttons.items():
+            if key == "pan":
+                btn.setEnabled(True)
+            else:
+                btn.setEnabled(has_img)
 
-        self.tool_rail_group = QButtonGroup(self)
-        self.tool_rail_group.setExclusive(True)
-        self.tool_rail_buttons: dict[str, QPushButton] = {}
+    def _sync_external_nav_highlight(self) -> None:
+        for key, btn in self.tool_rail_buttons.items():
+            is_act = key == self._active_rail_tool
+            btn.blockSignals(True)
+            if btn.isCheckable():
+                btn.setChecked(is_act)
+            btn.setProperty("active", "true" if is_act else "false")
+            btn.blockSignals(False)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
 
-        groups: tuple[tuple[tuple[str, str, str], ...], ...] = (
-            (
-                ("pan", "hand", "Move / Pan Canvas (V)"),
-                ("select", "select_rect", "Selection Mask — Rectangle / Ellipse (M)"),
-            ),
-            (
-                ("crop", "crop", "Crop Frame (C)"),
-                ("rotate", "rotate_cw", "Rotate Image (R)"),
-                ("flip", "flip_h", "Flip Horizontal / Vertical (F)"),
-                ("resize", "resize", "Resize Dimensions (S)"),
-            ),
-            (
-                ("adjust", "sliders", "Light & Color Adjustments (A)"),
-                ("ops", "basics", "PixelLab 25 Academic Operations (P)"),
-            ),
-        )
-        btn_idx = 0
-        for g_idx, group in enumerate(groups):
-            if g_idx > 0:
-                layout.addWidget(self._hsep())
-            for key, icon_name, tip in group:
-                btn = QPushButton()
-                btn.setProperty("variant", "segment")
-                btn.setCheckable(True)
-                btn.setChecked(key == "pan")
-                btn.setFixedSize(36, 36)
-                btn.setIcon(make_icon(icon_name, PALETTE["text_primary"], 16))
-                btn.setToolTip(tip)
-                btn.setCursor(Qt.CursorShape.PointingHandCursor)
-                self.tool_rail_group.addButton(btn, btn_idx)
-                self.tool_rail_buttons[key] = btn
-                btn.clicked.connect(lambda _chk=False, k=key: self._on_left_tool_selected(k))
-                layout.addWidget(btn)
-                btn_idx += 1
-
-        layout.addStretch(1)
-        return rail
+    def set_inspector_visible(self, visible: bool) -> None:
+        """Show or collapse the right contextual Inspector while recovering canvas space."""
+        self.inspector_panel.setVisible(visible)
+        if hasattr(self, "btn_toggle_inspector"):
+            self.btn_toggle_inspector.blockSignals(True)
+            self.btn_toggle_inspector.setChecked(visible)
+            self.btn_toggle_inspector.blockSignals(False)
+        if visible:
+            total_w = max(900, self.workspace_splitter.width())
+            insp_w = max(336, int(total_w * 0.34))
+            self.workspace_splitter.setSizes([max(300, total_w - insp_w), insp_w])
 
     def _build_center_area(self) -> QWidget:
         center = QWidget()
@@ -743,11 +806,12 @@ class EditorStudioPage(QWidget):
         c_lay.addWidget(hdr)
 
         desc = QLabel(
-            "Open an image to unlock contextual tools:\n\n"
-            "1. Transform — Pan, Crop, Rotate, Flip, Resize\n"
+            "Open an image to unlock contextual tools from the left sidebar:\n\n"
+            "1. Canvas & Geometry — Pan, Selection, Crop, Rotate, Flip, Resize\n"
             "2. Adjustments — Live Light & Color tuning\n"
-            "3. PixelLab Ops — All 25 classic algorithms\n"
-            "4. History — Step list, Undo, Redo & Export"
+            "3. Effects — Dedicated Noise synthesis (4 models)\n"
+            "4. PixelLab Ops — All 25 classic operations\n"
+            "5. History — Step list, Undo, Redo & Export"
         )
         desc.setObjectName("MutedText")
         desc.setWordWrap(True)
@@ -802,11 +866,13 @@ class EditorStudioPage(QWidget):
         self.btn_quick_crop = QPushButton("Crop (C)")
         self.btn_quick_rotate = QPushButton("Rotate (R)")
         self.btn_quick_adjust = QPushButton("Adjust (A)")
+        self.btn_quick_noise = QPushButton("Noise (N)")
         self.btn_quick_ops = QPushButton("PixelLab Ops (P)")
         for b, target in (
             (self.btn_quick_crop, "crop"),
             (self.btn_quick_rotate, "rotate"),
             (self.btn_quick_adjust, "adjust"),
+            (self.btn_quick_noise, "noise"),
             (self.btn_quick_ops, "ops"),
         ):
             b.setProperty("variant", "compact")
@@ -816,7 +882,8 @@ class EditorStudioPage(QWidget):
         q_grid.addWidget(self.btn_quick_crop, 0, 0)
         q_grid.addWidget(self.btn_quick_rotate, 0, 1)
         q_grid.addWidget(self.btn_quick_adjust, 1, 0)
-        q_grid.addWidget(self.btn_quick_ops, 1, 1)
+        q_grid.addWidget(self.btn_quick_noise, 1, 1)
+        q_grid.addWidget(self.btn_quick_ops, 2, 0, 1, 2)
         pan_lay.addLayout(q_grid)
         pan_lay.addStretch(1)
         self.tool_props_stack.addWidget(pan_card)
@@ -834,6 +901,9 @@ class EditorStudioPage(QWidget):
 
         c_lay.addWidget(QLabel("Aspect Ratio:"))
         self.crop_aspect_combo = QComboBox()
+        self.crop_aspect_combo.setMinimumWidth(0)
+        self.crop_aspect_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.crop_aspect_combo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         for text, preset in (
             ("Freeform", "free"),
             ("1 : 1 Square", "1:1"),
@@ -1040,6 +1110,9 @@ class EditorStudioPage(QWidget):
 
         rs_lay.addWidget(QLabel("Interpolation:"))
         self.resize_interp_combo = QComboBox()
+        self.resize_interp_combo.setMinimumWidth(0)
+        self.resize_interp_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.resize_interp_combo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         for label, key in (
             ("Bilinear (Smooth)", "linear"),
             ("Bicubic (Sharp)", "cubic"),
@@ -1142,9 +1215,249 @@ class EditorStudioPage(QWidget):
         s_lay.addStretch(1)
         self.tool_props_stack.addWidget(sel_card)
 
+        # ---- Stack 6: Dedicated Noise Synthesis Tool ----
+        self.tool_props_stack.addWidget(self._build_noise_tool_page())
+
         layout.addWidget(self.tool_props_stack)
         layout.addStretch(1)
         return self._wrap_tab_scroll(container)
+
+    def _build_noise_tool_page(self) -> QFrame:
+        card = QFrame()
+        card.setObjectName("MatrixCell")
+        n_lay = QVBoxLayout(card)
+        n_lay.setContentsMargins(10, 10, 10, 10)
+        n_lay.setSpacing(8)
+
+        top_row = QHBoxLayout()
+        hdr = QLabel("NOISE SYNTHESIS")
+        hdr.setObjectName("CategoryHeader")
+        hdr.setStyleSheet("padding: 0px;")
+        top_row.addWidget(hdr)
+        top_row.addStretch(1)
+        self.noise_model_badge = QLabel("Gaussian")
+        self.noise_model_badge.setObjectName("ActiveBadge")
+        top_row.addWidget(self.noise_model_badge)
+        n_lay.addLayout(top_row)
+
+        n_lay.addWidget(QLabel("Noise Model:"))
+        self.noise_type_combo = QComboBox()
+        self.noise_type_combo.setMinimumWidth(0)
+        self.noise_type_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.noise_type_combo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        for nt in NOISE_TYPES:
+            self.noise_type_combo.addItem(NOISE_MODEL_SPECS[nt]["title"].replace(" Noise", ""), nt)
+        self.noise_type_combo.currentIndexChanged.connect(self._on_noise_type_changed)
+        n_lay.addWidget(self.noise_type_combo)
+
+        formula_box = QFrame()
+        formula_box.setObjectName("FormulaBox")
+        formula_box.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+        fb_lay = QVBoxLayout(formula_box)
+        fb_lay.setContentsMargins(8, 7, 8, 7)
+        fb_lay.setSpacing(2)
+        self.noise_formula_label = QLabel("")
+        self.noise_formula_label.setObjectName("MonoValue")
+        self.noise_formula_label.setWordWrap(True)
+        self.noise_formula_label.setMinimumWidth(0)
+        self.noise_formula_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
+        fb_lay.addWidget(self.noise_formula_label)
+        n_lay.addWidget(formula_box)
+
+        def _mk_slider_spin(
+            label_text: str,
+            s_min: int,
+            s_max: int,
+            s_val: int,
+            scale: float,
+            decimals: int,
+            step: float,
+            tooltip: str,
+        ) -> tuple[QWidget, QSlider, QDoubleSpinBox]:
+            wrap = QWidget()
+            wl = QVBoxLayout(wrap)
+            wl.setContentsMargins(0, 0, 0, 0)
+            wl.setSpacing(3)
+
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            lbl = QLabel(label_text)
+            lbl.setToolTip(tooltip)
+            row.addWidget(lbl, stretch=1)
+
+            spin = QDoubleSpinBox()
+            spin.setRange(s_min / scale, s_max / scale)
+            spin.setDecimals(decimals)
+            spin.setSingleStep(step)
+            spin.setValue(s_val / scale)
+            spin.setMinimumWidth(0)
+            spin.setFixedWidth(78)
+            spin.setToolTip(tooltip)
+            row.addWidget(spin)
+            wl.addLayout(row)
+
+            slider = QSlider(Qt.Orientation.Horizontal)
+            slider.setMinimumWidth(36)
+            slider.setRange(s_min, s_max)
+            slider.setValue(s_val)
+            slider.setToolTip(tooltip)
+            wl.addWidget(slider)
+
+            slider.valueChanged.connect(
+                lambda v, sp=spin, sc=scale: self._on_noise_slider_sync(sp, v / sc)
+            )
+            spin.valueChanged.connect(
+                lambda v, sl=slider, sc=scale: self._on_noise_spin_sync(sl, int(round(v * sc)))
+            )
+            return wrap, slider, spin
+
+        self.noise_params_stack = QStackedWidget()
+
+        # Page 0: Gaussian Noise (Mean mu, Std Dev sigma)
+        p_gauss = QWidget()
+        pg_lay = QVBoxLayout(p_gauss)
+        pg_lay.setContentsMargins(0, 0, 0, 0)
+        pg_lay.setSpacing(6)
+        w_gm, self.noise_gauss_mean_slider, self.noise_gauss_mean_spin = _mk_slider_spin(
+            "Mean (mu)", -100, 100, 0, 1.0, 1, 1.0,
+            "Gaussian mean shift mu in intensity units [-100..+100].",
+        )
+        w_gs, self.noise_gauss_sigma_slider, self.noise_gauss_sigma_spin = _mk_slider_spin(
+            "Std Dev (sigma)", 0, 1280, 200, 10.0, 1, 1.0,
+            "Gaussian noise standard deviation sigma >= 0 [0.0..128.0].",
+        )
+        pg_lay.addWidget(w_gm)
+        pg_lay.addWidget(w_gs)
+        pg_lay.addStretch(1)
+        self.noise_params_stack.addWidget(p_gauss)
+
+        # Page 1: Salt & Pepper Noise (Density, Salt Ratio)
+        p_sp = QWidget()
+        psp_lay = QVBoxLayout(p_sp)
+        psp_lay.setContentsMargins(0, 0, 0, 0)
+        psp_lay.setSpacing(6)
+        w_spd, self.noise_sp_density_slider, self.noise_sp_density_spin = _mk_slider_spin(
+            "Noise Density", 0, 100, 5, 100.0, 2, 0.01,
+            "Total fraction of pixels replaced with salt or pepper impulses [0.00..1.00].",
+        )
+        w_spr, self.noise_sp_ratio_slider, self.noise_sp_ratio_spin = _mk_slider_spin(
+            "Salt Ratio", 0, 100, 50, 100.0, 2, 0.01,
+            "Proportion of selected pixels set to salt (white); remainder become pepper (black).",
+        )
+        psp_lay.addWidget(w_spd)
+        psp_lay.addWidget(w_spr)
+        psp_lay.addStretch(1)
+        self.noise_params_stack.addWidget(p_sp)
+
+        # Page 2: Uniform Noise (Min a, Max b with a <= b)
+        p_uni = QWidget()
+        pu_lay = QVBoxLayout(p_uni)
+        pu_lay.setContentsMargins(0, 0, 0, 0)
+        pu_lay.setSpacing(6)
+        w_ul, self.noise_uni_low_slider, self.noise_uni_low_spin = _mk_slider_spin(
+            "Min Amplitude (a)", -255, 255, -25, 1.0, 1, 1.0,
+            "Lower uniform noise bound a (must satisfy a <= b).",
+        )
+        w_uh, self.noise_uni_high_slider, self.noise_uni_high_spin = _mk_slider_spin(
+            "Max Amplitude (b)", -255, 255, 25, 1.0, 1, 1.0,
+            "Upper uniform noise bound b (must satisfy a <= b).",
+        )
+        self.noise_uni_low_spin.valueChanged.connect(self._enforce_uniform_low_le_high)
+        self.noise_uni_high_spin.valueChanged.connect(self._enforce_uniform_high_ge_low)
+        pu_lay.addWidget(w_ul)
+        pu_lay.addWidget(w_uh)
+        pu_lay.addStretch(1)
+        self.noise_params_stack.addWidget(p_uni)
+
+        # Page 3: Speckle Noise (Multiplicative sigma)
+        p_spk = QWidget()
+        pspk_lay = QVBoxLayout(p_spk)
+        pspk_lay.setContentsMargins(0, 0, 0, 0)
+        pspk_lay.setSpacing(6)
+        w_ss, self.noise_speckle_sigma_slider, self.noise_speckle_sigma_spin = _mk_slider_spin(
+            "Std Dev (sigma)", 0, 200, 20, 100.0, 2, 0.05,
+            "Dimensionless multiplicative Gaussian standard deviation sigma [0.00..2.00].",
+        )
+        pspk_lay.addWidget(w_ss)
+        pspk_lay.addStretch(1)
+        self.noise_params_stack.addWidget(p_spk)
+
+        n_lay.addWidget(self.noise_params_stack)
+
+        self.noise_units_label = QLabel("")
+        self.noise_units_label.setObjectName("MutedText")
+        self.noise_units_label.setWordWrap(True)
+        n_lay.addWidget(self.noise_units_label)
+
+        seed_row = QHBoxLayout()
+        seed_row.setSpacing(6)
+        self.noise_fixed_seed_chk = QCheckBox("Seed:")
+        self.noise_fixed_seed_chk.setToolTip("Lock explicit RNG seed for reproducible noise sampling.")
+        self.noise_fixed_seed_chk.toggled.connect(self._on_noise_fixed_seed_toggled)
+        self.noise_seed_spin = QSpinBox()
+        self.noise_seed_spin.setRange(0, 2_147_483_646)
+        self.noise_seed_spin.setValue(self._noise_preview_seed)
+        self.noise_seed_spin.setEnabled(False)
+        self.noise_seed_spin.setMinimumWidth(0)
+        self.noise_seed_spin.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.noise_seed_spin.valueChanged.connect(self._on_noise_seed_edited)
+        seed_row.addWidget(self.noise_fixed_seed_chk)
+        seed_row.addWidget(self.noise_seed_spin, stretch=1)
+        n_lay.addLayout(seed_row)
+
+        self.btn_noise_resample = QPushButton("New Random Sample")
+        self.btn_noise_resample.setProperty("variant", "compact")
+        self.btn_noise_resample.setIcon(make_icon("noise", PALETTE["text_primary"], 13))
+        self.btn_noise_resample.setToolTip("Generate a fresh random noise sample while keeping parameters.")
+        self.btn_noise_resample.clicked.connect(self.resample_noise)
+        n_lay.addWidget(self.btn_noise_resample)
+
+        self.noise_live_preview_chk = QCheckBox("Live Preview")
+        self.noise_live_preview_chk.setChecked(True)
+        self.noise_live_preview_chk.toggled.connect(self._on_noise_live_toggled)
+        n_lay.addWidget(self.noise_live_preview_chk)
+
+        self.noise_scope_label = QLabel("Scope: Entire Image")
+        self.noise_scope_label.setObjectName("MutedText")
+        self.noise_scope_label.setWordWrap(True)
+        n_lay.addWidget(self.noise_scope_label)
+
+        act_grid = QGridLayout()
+        act_grid.setSpacing(6)
+        self.btn_noise_preview = QPushButton("Preview")
+        self.btn_noise_preview.setProperty("variant", "compact")
+        self.btn_noise_preview.setIcon(make_icon("play", PALETTE["text_primary"], 13))
+        self.btn_noise_preview.clicked.connect(lambda: self.preview_noise())
+
+        self.btn_noise_apply = QPushButton("Apply Noise")
+        self.btn_noise_apply.setProperty("variant", "primary")
+        self.btn_noise_apply.setIcon(make_icon("check", PALETTE["accent_primary_text"], 13))
+        self.btn_noise_apply.clicked.connect(self.apply_noise)
+
+        self.btn_noise_cancel = QPushButton("Cancel Preview")
+        self.btn_noise_cancel.setProperty("variant", "compact")
+        self.btn_noise_cancel.clicked.connect(self.cancel_noise_preview)
+
+        self.btn_noise_reset = QPushButton("Reset")
+        self.btn_noise_reset.setProperty("variant", "compact")
+        self.btn_noise_reset.clicked.connect(self.reset_noise_controls)
+
+        for b in (
+            self.btn_noise_preview,
+            self.btn_noise_apply,
+            self.btn_noise_cancel,
+            self.btn_noise_reset,
+        ):
+            b.setMinimumWidth(0)
+            b.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+        act_grid.addWidget(self.btn_noise_preview, 0, 0)
+        act_grid.addWidget(self.btn_noise_apply, 0, 1)
+        act_grid.addWidget(self.btn_noise_cancel, 1, 0)
+        act_grid.addWidget(self.btn_noise_reset, 1, 1)
+        n_lay.addLayout(act_grid)
+        n_lay.addStretch(1)
+        return card
 
     def _build_adjustments_tab(self) -> QScrollArea:
         container = QWidget()
@@ -1292,183 +1605,205 @@ class EditorStudioPage(QWidget):
     def _build_operations_tab(self) -> QScrollArea:
         container = QWidget()
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(4, 8, 4, 12)
-        layout.setSpacing(8)
+        layout.setContentsMargins(6, 8, 6, 12)
+        layout.setSpacing(7)
 
-        # ---- 1. Search + Category + Operation Browser ----
-        sel_card = QFrame()
-        sel_card.setObjectName("MatrixCell")
-        c_lay = QVBoxLayout(sel_card)
-        c_lay.setContentsMargins(10, 8, 10, 8)
-        c_lay.setSpacing(6)
-
+        # ---- 1. Compact Header ----
         hdr_row = QHBoxLayout()
-        hdr = QLabel("PIXELLAB OPERATIONS (25)")
-        hdr.setObjectName("CategoryHeader")
-        hdr.setStyleSheet("padding: 0px;")
-        hdr_row.addWidget(hdr)
-        hdr_row.addStretch(1)
-        self.op_match_label = QLabel("25 tools")
-        self.op_match_label.setObjectName("MutedText")
-        hdr_row.addWidget(self.op_match_label)
-        c_lay.addLayout(hdr_row)
+        hdr_row.setSpacing(6)
+        hdr_col = QVBoxLayout()
+        hdr_col.setSpacing(1)
+        hdr = QLabel("PixelLab Ops")
+        hdr.setObjectName("SectionTitle")
+        sub_hdr = QLabel("25 Classic Operations")
+        sub_hdr.setObjectName("MutedText")
+        hdr_col.addWidget(hdr)
+        hdr_col.addWidget(sub_hdr)
+        hdr_row.addLayout(hdr_col, stretch=1)
+        self.op_match_label = QLabel("25 ops")
+        self.op_match_label.setObjectName("StatusPill")
+        self.op_match_label.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        hdr_row.addWidget(self.op_match_label, alignment=Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(hdr_row)
 
+        # ---- 2. Search + Category + Synchronized Operation Selector ----
         self.op_search_input = QLineEdit()
         self.op_search_input.setObjectName("PaletteSearch")
-        self.op_search_input.setPlaceholderText("Search 25 ops (e.g. sobel, dft, clahe)…")
+        self.op_search_input.setPlaceholderText("Search operations...")
         self.op_search_input.setClearButtonEnabled(True)
         self.op_search_input.textChanged.connect(self._on_op_search_changed)
-        c_lay.addWidget(self.op_search_input)
+        layout.addWidget(self.op_search_input)
 
-        c_lay.addWidget(QLabel("Category:"))
+        grouped = list_operations_by_category()
         self.op_category_combo = QComboBox()
+        self.op_category_combo.setMinimumWidth(0)
+        self.op_category_combo.addItem("All Categories (25)", "ALL")
         for cat in EDITOR_CATEGORY_ORDER:
-            self.op_category_combo.addItem(cat, cat)
+            count = len(grouped.get(cat, []))
+            self.op_category_combo.addItem(f"{cat} ({count})", cat)
         self.op_category_combo.currentIndexChanged.connect(self._on_op_category_changed)
-        c_lay.addWidget(self.op_category_combo)
+        layout.addWidget(self.op_category_combo)
 
-        c_lay.addWidget(QLabel("Operation:"))
         self.op_combo = QComboBox()
+        self.op_combo.setMinimumWidth(0)
         self.op_combo.currentIndexChanged.connect(self._on_op_selected)
-        c_lay.addWidget(self.op_combo)
+        layout.addWidget(self.op_combo)
+
+        self.op_list = QListWidget()
+        self.op_list.setObjectName("OpsList")
+        self.op_list.setFixedHeight(104)
+        self.op_list.itemClicked.connect(self._on_op_list_item_clicked)
+        layout.addWidget(self.op_list)
+
+        layout.addWidget(self._hsep())
+
+        # ---- 3. Concise Selected Operation Summary + Collapsible Formula ----
+        self.op_selected_title = QLabel("")
+        self.op_selected_title.setObjectName("SectionTitle")
+        self.op_selected_title.setWordWrap(True)
+        self.op_selected_title.setMinimumWidth(0)
+        self.op_selected_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
+        layout.addWidget(self.op_selected_title)
 
         self.op_summary_label = QLabel("")
         self.op_summary_label.setObjectName("MutedText")
         self.op_summary_label.setWordWrap(True)
-        self.op_summary_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
-        c_lay.addWidget(self.op_summary_label)
+        self.op_summary_label.setMinimumWidth(0)
+        self.op_summary_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
+        layout.addWidget(self.op_summary_label)
 
         badge_row = QHBoxLayout()
         badge_row.setSpacing(5)
-        self.op_cap_badge = QLabel("RGB + Grayscale")
+        self.op_cap_badge = QLabel("RGB + Gray")
         self.op_cap_badge.setObjectName("CapBadgeBoth")
         badge_row.addWidget(self.op_cap_badge)
+        self.op_sel_badge = QLabel("Selection OK")
+        self.op_sel_badge.setObjectName("SelBadgeOk")
+        badge_row.addWidget(self.op_sel_badge)
+        badge_row.addStretch(1)
+        layout.addLayout(badge_row)
+
         self.op_source_badge = QLabel("Source")
         self.op_source_badge.setObjectName("SourceBadge")
-        badge_row.addWidget(self.op_source_badge)
-        badge_row.addStretch(1)
-        c_lay.addLayout(badge_row)
+        self.op_source_badge.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        layout.addWidget(self.op_source_badge)
 
         self.btn_toggle_op_details = QPushButton("Formula && Kernel Details ▸")
         self.btn_toggle_op_details.setProperty("variant", "ghost")
         self.btn_toggle_op_details.setCheckable(True)
         self.btn_toggle_op_details.toggled.connect(self._on_op_details_toggled)
-        c_lay.addWidget(self.btn_toggle_op_details)
+        layout.addWidget(self.btn_toggle_op_details)
 
         self.op_details_box = QFrame()
         self.op_details_box.setObjectName("FormulaBox")
         db_lay = QVBoxLayout(self.op_details_box)
-        db_lay.setContentsMargins(9, 7, 9, 7)
+        db_lay.setContentsMargins(8, 6, 8, 6)
         db_lay.setSpacing(0)
         self.op_details_label = QLabel("")
         self.op_details_label.setObjectName("MonoValue")
         self.op_details_label.setWordWrap(True)
         self.op_details_label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        self.op_details_label.setMinimumHeight(80)
         self.op_details_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         db_lay.addWidget(self.op_details_label)
         self.op_details_box.hide()
-        c_lay.addWidget(self.op_details_box)
+        layout.addWidget(self.op_details_box)
 
         self.op_notice_label = QLabel("")
         self.op_notice_label.setObjectName("ConversionNotice")
         self.op_notice_label.setWordWrap(True)
-        self.op_notice_label.setMinimumHeight(42)
         self.op_notice_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         self.op_notice_label.hide()
-        c_lay.addWidget(self.op_notice_label)
-        layout.addWidget(sel_card)
+        layout.addWidget(self.op_notice_label)
 
-        # ---- 2. Processing Scope (Entire Image vs Selected Region) ----
-        scope_card = QFrame()
-        scope_card.setObjectName("MatrixCell")
-        sc_lay = QVBoxLayout(scope_card)
-        sc_lay.setContentsMargins(10, 8, 10, 8)
-        sc_lay.setSpacing(4)
+        layout.addWidget(self._hsep())
+
+        # ---- 4. Compact Processing Scope ----
         sc_hdr = QLabel("PROCESSING SCOPE")
         sc_hdr.setObjectName("CategoryHeader")
         sc_hdr.setStyleSheet("padding: 0px;")
-        sc_lay.addWidget(sc_hdr)
+        layout.addWidget(sc_hdr)
 
+        scope_row = QHBoxLayout()
+        scope_row.setSpacing(10)
         self.scope_group = QButtonGroup(self)
         self.scope_full_radio = QRadioButton("Entire Image")
         self.scope_sel_radio = QRadioButton("Selected Region")
         self.scope_full_radio.setChecked(True)
         self.scope_group.addButton(self.scope_full_radio, 0)
         self.scope_group.addButton(self.scope_sel_radio, 1)
-        sc_lay.addWidget(self.scope_full_radio)
-        sc_lay.addWidget(self.scope_sel_radio)
+        scope_row.addWidget(self.scope_full_radio)
+        scope_row.addWidget(self.scope_sel_radio)
+        scope_row.addStretch(1)
+        layout.addLayout(scope_row)
 
         self.op_scope_hint = QLabel("")
         self.op_scope_hint.setObjectName("MutedText")
         self.op_scope_hint.setWordWrap(True)
-        sc_lay.addWidget(self.op_scope_hint)
-        layout.addWidget(scope_card)
+        layout.addWidget(self.op_scope_hint)
 
-        # ---- 3. Dynamic Operation Parameters & Actions ----
-        params_card = QFrame()
-        params_card.setObjectName("MatrixCell")
-        p_lay = QVBoxLayout(params_card)
-        p_lay.setContentsMargins(10, 8, 10, 8)
-        p_lay.setSpacing(6)
-        p_hdr = QLabel("PARAMETERS & ACTIONS")
+        layout.addWidget(self._hsep())
+
+        # ---- 5. Dynamic Parameters + Clean Actions ----
+        p_hdr_row = QHBoxLayout()
+        p_hdr = QLabel("PARAMETERS")
         p_hdr.setObjectName("CategoryHeader")
         p_hdr.setStyleSheet("padding: 0px;")
-        p_lay.addWidget(p_hdr)
+        p_hdr_row.addWidget(p_hdr)
+        p_hdr_row.addStretch(1)
+        self.btn_op_reset_params = QPushButton("Reset")
+        self.btn_op_reset_params.setProperty("variant", "compact")
+        self.btn_op_reset_params.setToolTip("Restore default parameter values for this operation.")
+        self.btn_op_reset_params.clicked.connect(self.reset_operation_params)
+        p_hdr_row.addWidget(self.btn_op_reset_params)
+        layout.addLayout(p_hdr_row)
 
         self.op_params_layout = QVBoxLayout()
         self.op_params_layout.setSpacing(6)
-        p_lay.addLayout(self.op_params_layout)
+        layout.addLayout(self.op_params_layout)
 
-        act_grid = QGridLayout()
-        act_grid.setSpacing(6)
+        self.op_auto_preview_chk = QCheckBox("Auto Preview on parameter change")
+        self.op_auto_preview_chk.setChecked(False)
+        self.op_auto_preview_chk.setToolTip("Automatically run a non-destructive preview when parameters change.")
+        layout.addWidget(self.op_auto_preview_chk)
+
+        act_row = QHBoxLayout()
+        act_row.setSpacing(6)
         self.btn_op_preview = QPushButton("Preview")
         self.btn_op_preview.setProperty("variant", "compact")
         self.btn_op_preview.setIcon(make_icon("play", PALETTE["text_primary"], 13))
+        self.btn_op_preview.setToolTip("Run a non-destructive preview of the selected operation.")
         self.btn_op_preview.clicked.connect(self._on_btn_op_preview)
 
         self.btn_op_apply = QPushButton("Apply")
         self.btn_op_apply.setProperty("variant", "primary")
         self.btn_op_apply.setIcon(make_icon("check", PALETTE["accent_primary_text"], 13))
+        self.btn_op_apply.setToolTip("Commit operation output into Editor History.")
         self.btn_op_apply.clicked.connect(self._on_btn_op_apply)
 
         self.btn_op_cancel = QPushButton("Cancel")
         self.btn_op_cancel.setProperty("variant", "compact")
+        self.btn_op_cancel.setToolTip("Discard active uncommitted preview.")
         self.btn_op_cancel.clicked.connect(self.cancel_preview)
 
-        self.btn_op_reset_params = QPushButton("Reset Params")
-        self.btn_op_reset_params.setProperty("variant", "compact")
-        self.btn_op_reset_params.clicked.connect(self.reset_operation_params)
-
-        for b in (self.btn_op_preview, self.btn_op_apply, self.btn_op_cancel, self.btn_op_reset_params):
+        for b in (self.btn_op_preview, self.btn_op_apply, self.btn_op_cancel):
             b.setMinimumWidth(0)
             b.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            act_row.addWidget(b, stretch=1)
+        layout.addLayout(act_row)
 
-        act_grid.addWidget(self.btn_op_preview, 0, 0)
-        act_grid.addWidget(self.btn_op_apply, 0, 1)
-        act_grid.addWidget(self.btn_op_cancel, 1, 0)
-        act_grid.addWidget(self.btn_op_reset_params, 1, 1)
-        p_lay.addLayout(act_grid)
-        layout.addWidget(params_card)
-
-        # ---- 4. Diagnostics Readout ----
-        diag_card = QFrame()
-        diag_card.setObjectName("MatrixCell")
-        d_lay = QVBoxLayout(diag_card)
-        d_lay.setContentsMargins(10, 8, 10, 8)
-        d_lay.setSpacing(4)
-        d_hdr = QLabel("OPERATION READOUT")
-        d_hdr.setObjectName("CategoryHeader")
-        d_hdr.setStyleSheet("padding: 0px;")
-        d_lay.addWidget(d_hdr)
+        diag_box = QFrame()
+        diag_box.setObjectName("DiagRow")
+        d_lay = QVBoxLayout(diag_box)
+        d_lay.setContentsMargins(8, 6, 8, 6)
+        d_lay.setSpacing(0)
         self.op_diag_label = QLabel("Select an operation and click Preview or Apply.")
         self.op_diag_label.setObjectName("MonoValue")
         self.op_diag_label.setWordWrap(True)
         d_lay.addWidget(self.op_diag_label)
-        layout.addWidget(diag_card)
+        layout.addWidget(diag_box)
         layout.addStretch(1)
 
-        self._populate_op_combo("Smoothing Filters", select_tool_id="traditional_filter")
+        self._populate_op_combo("ALL", select_tool_id="traditional_filter")
         return self._wrap_tab_scroll(container)
 
     def _build_history_tab(self) -> QScrollArea:
@@ -1562,6 +1897,7 @@ class EditorStudioPage(QWidget):
                 Qt.Key.Key_F: "flip",
                 Qt.Key.Key_S: "resize",
                 Qt.Key.Key_A: "adjust",
+                Qt.Key.Key_N: "noise",
                 Qt.Key.Key_P: "ops",
             }
             if event.key() in key_map and self.document.has_image():
@@ -1601,15 +1937,24 @@ class EditorStudioPage(QWidget):
             self.processing_pill.setObjectName("StatusPill")
         self.processing_pill.style().unpolish(self.processing_pill)
         self.processing_pill.style().polish(self.processing_pill)
-        self.btn_op_preview.setEnabled(not busy and self.document.has_image())
+        has_img = self.document.has_image()
+        self.btn_op_preview.setEnabled(not busy and has_img)
         self.btn_op_apply.setEnabled(
-            not busy and self.document.has_image() and not get_editor_operation(self._current_tool_id).is_analysis_only
+            not busy and has_img and not get_editor_operation(self._current_tool_id).is_analysis_only
         )
+        if hasattr(self, "btn_noise_preview"):
+            self.btn_noise_preview.setEnabled(not busy and has_img)
+            self.btn_noise_apply.setEnabled(not busy and has_img)
+
+    def _stop_background_timers(self) -> None:
+        self._adj_timer.stop()
+        self._noise_timer.stop()
+        self._dft_slider_timer.stop()
+        self._op_auto_timer.stop()
 
     def shutdown(self, timeout_ms: int = 3000) -> None:
         """Stop Editor Studio timers, invalidate pending jobs, and wait for background workers."""
-        self._adj_timer.stop()
-        self._dft_slider_timer.stop()
+        self._stop_background_timers()
         self._active_job_token += 1
         self._set_processing_state(False)
         QThreadPool.globalInstance().waitForDone(timeout_ms)
@@ -1641,8 +1986,7 @@ class EditorStudioPage(QWidget):
 
     def load_image_array(self, image: np.ndarray, source_label: str = "In-Memory") -> None:
         """Load an array into Editor Studio's isolated document without touching Toolbox state."""
-        self._adj_timer.stop()
-        self._dft_slider_timer.stop()
+        self._stop_background_timers()
         self._active_job_token += 1
         self._set_processing_state(False)
         self.clear_error()
@@ -1650,13 +1994,16 @@ class EditorStudioPage(QWidget):
         self._dft_cache = DFTCacheSlot()
         self._source_token += 1
         self._last_op_result = None
+        self._noise_preview_active = False
+        self._noise_preview_cache = None
         self.reset_adjustment_sliders(trigger_preview=False)
         self._sync_free_rotate_controls(0.0)
         self._sync_resize_spinboxes_from_doc()
-        self._on_left_tool_selected("pan", switch_tab=True)
+        self.select_tool("pan", switch_tab=True)
         self._refresh_canvas(reset_view=True)
         self._sync_ui_state()
         self._update_op_metadata_and_bounds()
+        self._sync_noise_ui_metadata()
         self.document_changed.emit()
         h, w = image.shape[:2]
         self.status_message.emit(
@@ -1722,10 +2069,11 @@ class EditorStudioPage(QWidget):
 
     def undo(self) -> bool:
         """Undo last committed edit and refresh view."""
-        self._adj_timer.stop()
-        self._dft_slider_timer.stop()
+        self._stop_background_timers()
         self._active_job_token += 1
         self._set_processing_state(False)
+        self._noise_preview_active = False
+        self._noise_preview_cache = None
         had_preview = self.document.has_preview()
         ok = self.document.undo()
         if ok:
@@ -1743,10 +2091,11 @@ class EditorStudioPage(QWidget):
 
     def redo(self) -> bool:
         """Redo next edit and refresh view."""
-        self._adj_timer.stop()
-        self._dft_slider_timer.stop()
+        self._stop_background_timers()
         self._active_job_token += 1
         self._set_processing_state(False)
+        self._noise_preview_active = False
+        self._noise_preview_cache = None
         had_preview = self.document.has_preview()
         ok = self.document.redo()
         if ok:
@@ -1764,10 +2113,11 @@ class EditorStudioPage(QWidget):
 
     def jump_to_history(self, index: int) -> bool:
         """Jump directly to a specific history entry index without discarding Redo states."""
-        self._adj_timer.stop()
-        self._dft_slider_timer.stop()
+        self._stop_background_timers()
         self._active_job_token += 1
         self._set_processing_state(False)
+        self._noise_preview_active = False
+        self._noise_preview_cache = None
         had_preview = self.document.has_preview()
         ok = self.document.jump_to_history(index)
         if ok:
@@ -1790,10 +2140,11 @@ class EditorStudioPage(QWidget):
 
     def reset_all(self) -> bool:
         """Restore working image back to original uploaded buffer (preserving Undo history)."""
-        self._adj_timer.stop()
-        self._dft_slider_timer.stop()
+        self._stop_background_timers()
         self._active_job_token += 1
         self._set_processing_state(False)
+        self._noise_preview_active = False
+        self._noise_preview_cache = None
         self.clear_error()
         self.reset_adjustment_sliders(trigger_preview=False)
         self._sync_free_rotate_controls(0.0)
@@ -1816,14 +2167,18 @@ class EditorStudioPage(QWidget):
 
     def apply_preview(self) -> bool:
         """Commit currently displayed preview onto EditorDocument history."""
-        self._adj_timer.stop()
-        self._dft_slider_timer.stop()
+        self._stop_background_timers()
         self._active_job_token += 1
         self._set_processing_state(False)
         if not self.document.has_preview():
             return False
+        was_noise = self._noise_preview_active
         lbl = self.document.preview_label
         self.document.commit_preview()
+        self._noise_preview_active = False
+        self._noise_preview_cache = None
+        if was_noise and not self.noise_fixed_seed_chk.isChecked():
+            self._rotate_noise_preview_seed()
         self._invalidate_dft_cache()
         self.reset_adjustment_sliders(trigger_preview=False)
         self._sync_free_rotate_controls(0.0)
@@ -1837,9 +2192,11 @@ class EditorStudioPage(QWidget):
 
     def cancel_preview(self) -> bool:
         """Discard uncommitted preview and restore committed working image cleanly."""
-        self._adj_timer.stop()
+        self._stop_background_timers()
         self._active_job_token += 1
         self._set_processing_state(False)
+        self._noise_preview_active = False
+        self._noise_preview_cache = None
         had = self.document.cancel_preview()
         self.reset_adjustment_sliders(trigger_preview=False)
         self._sync_free_rotate_controls(0.0)
@@ -1849,40 +2206,68 @@ class EditorStudioPage(QWidget):
             self.status_message.emit("Cancelled preview.")
         return had
 
+    def _clear_uncommitted_preview_only(self) -> None:
+        """Cancel stale/uncommitted preview on tool switch without discarding saved tool parameters."""
+        self._stop_background_timers()
+        self._active_job_token += 1
+        self._set_processing_state(False)
+        self._noise_preview_active = False
+        self._noise_preview_cache = None
+        if self.document.cancel_preview():
+            self._refresh_canvas(reset_view=False)
+            self._sync_ui_state()
+
     def _invalidate_dft_cache(self) -> None:
         self._dft_cache = DFTCacheSlot()
         self._source_token += 1
 
     # ------------------------------------------------------------------
-    # Contextual Tool Rail, Transform & Crop Controls
+    # Contextual Sidebar Routing, Transform & Crop Controls
     # ------------------------------------------------------------------
-    def _on_left_tool_selected(self, key: str, *, switch_tab: bool = True) -> None:
-        self._active_rail_tool = key
-        if key in self.tool_rail_buttons:
-            self.tool_rail_buttons[key].setChecked(True)
+    def select_tool(self, key: str, *, switch_tab: bool = True) -> None:
+        """Select active Editor tool and route cleanly to the matching Inspector destination."""
+        prev_key = self._active_rail_tool
+        if prev_key != key and prev_key != "history" and key != "history":
+            self._clear_uncommitted_preview_only()
 
+        self._active_rail_tool = key
         canvas_mode: CanvasTool = key if key in ("pan", "crop", "select") else "pan"  # type: ignore[assignment]
         self.canvas.set_tool_mode(canvas_mode)
 
         if key in _TOOL_STACK_INDEX:
+            self._last_tool_tab_key = key
             self.tool_props_stack.setCurrentIndex(_TOOL_STACK_INDEX[key])
+            if key == "noise":
+                self._sync_noise_ui_metadata()
             if switch_tab:
                 self.inspector_tabs.setCurrentIndex(0)
         elif key == "adjust" and switch_tab:
             self.inspector_tabs.setCurrentIndex(1)
         elif key == "ops" and switch_tab:
             self.inspector_tabs.setCurrentIndex(2)
+        elif key == "history" and switch_tab:
+            self.inspector_tabs.setCurrentIndex(3)
+
+        self._sync_external_nav_highlight()
         self._sync_status_strip()
+        self.active_tool_changed.emit(key)
+
+    def _on_left_tool_selected(self, key: str, *, switch_tab: bool = True) -> None:
+        self.select_tool(key, switch_tab=switch_tab)
 
     def _on_inspector_tab_changed(self, idx: int) -> None:
+        if idx == 0 and self._active_rail_tool not in _TOOL_STACK_INDEX:
+            self.select_tool(self._last_tool_tab_key, switch_tab=False)
+            return
         if idx == 1 and self._active_rail_tool != "adjust":
-            self._active_rail_tool = "adjust"
-            self.tool_rail_buttons["adjust"].setChecked(True)
-            self.canvas.set_tool_mode("pan")
-        elif idx == 2 and self._active_rail_tool != "ops":
-            self._active_rail_tool = "ops"
-            self.tool_rail_buttons["ops"].setChecked(True)
-            self.canvas.set_tool_mode("pan")
+            self.select_tool("adjust", switch_tab=False)
+            return
+        if idx == 2 and self._active_rail_tool != "ops":
+            self.select_tool("ops", switch_tab=False)
+            return
+        if idx == 3 and self._active_rail_tool != "history":
+            self.select_tool("history", switch_tab=False)
+            return
         self._sync_status_strip()
 
     def _on_before_after_toggled(self, checked: bool) -> None:
@@ -2253,15 +2638,20 @@ class EditorStudioPage(QWidget):
     # ------------------------------------------------------------------
     def _set_selection_shape(self, shape: SelectionShape) -> None:
         self.canvas.set_selection_shape(shape)
-        self._on_left_tool_selected("select")
+        self.select_tool("select")
+
+    def _refresh_active_region_preview(self) -> None:
+        if not self.current_adjustments().is_identity():
+            self._run_adjustment_preview()
+        elif self._noise_preview_active and self._active_rail_tool == "noise":
+            self.preview_noise()
+        else:
+            self._sync_ui_state()
 
     def _on_canvas_selection_changed(self, sel: SelectionState) -> None:
         clamped = self.document.set_selection(sel)
         self.canvas.set_selection(clamped)
-        if not self.current_adjustments().is_identity():
-            self._run_adjustment_preview()
-        else:
-            self._sync_ui_state()
+        self._refresh_active_region_preview()
 
     def _on_feather_changed(self, radius: int) -> None:
         cur = self.document.selection
@@ -2276,83 +2666,398 @@ class EditorStudioPage(QWidget):
         )
         clamped = self.document.set_selection(updated)
         self.canvas.set_selection(clamped)
-        if not self.current_adjustments().is_identity():
-            self._run_adjustment_preview()
-        else:
-            self._sync_ui_state()
+        self._refresh_active_region_preview()
 
     def invert_selection(self) -> None:
         """Invert active selection mask cleanly."""
         sel = self.document.invert_selection()
         self.canvas.set_selection(sel)
-        if not self.current_adjustments().is_identity():
-            self._run_adjustment_preview()
-        else:
-            self._sync_ui_state()
+        self._refresh_active_region_preview()
 
     def clear_selection(self) -> None:
         """Remove active selection and revert scope to Entire Image."""
         self.document.clear_selection()
         self.canvas.set_selection(self.document.selection)
         self.scope_full_radio.setChecked(True)
-        if not self.current_adjustments().is_identity():
-            self._run_adjustment_preview()
-        else:
-            self._sync_ui_state()
+        self._refresh_active_region_preview()
 
     def _jump_to_selection_ops(self) -> None:
-        self.inspector_tabs.setCurrentIndex(2)
+        self.select_tool("ops", switch_tab=True)
         if self.scope_sel_radio.isEnabled():
             self.scope_sel_radio.setChecked(True)
 
     # ------------------------------------------------------------------
+    # Dedicated Noise Tool Controller (Preview Stability, Seed, Async)
+    # ------------------------------------------------------------------
+    def _active_noise_seed(self) -> int:
+        if self.noise_fixed_seed_chk.isChecked():
+            return int(self.noise_seed_spin.value())
+        return int(self._noise_preview_seed)
+
+    def _rotate_noise_preview_seed(self) -> int:
+        self._noise_preview_seed = generate_random_seed()
+        if not self.noise_fixed_seed_chk.isChecked():
+            self.noise_seed_spin.blockSignals(True)
+            self.noise_seed_spin.setValue(self._noise_preview_seed)
+            self.noise_seed_spin.blockSignals(False)
+        return self._noise_preview_seed
+
+    def current_noise_params(self) -> NoiseParams:
+        """Collect current Noise Inspector parameters into an immutable ``NoiseParams``."""
+        nt = str(self.noise_type_combo.currentData() or "gaussian")
+        return NoiseParams(
+            noise_type=nt,  # type: ignore[arg-type]
+            mean=float(self.noise_gauss_mean_spin.value()),
+            sigma=float(self.noise_gauss_sigma_spin.value()),
+            density=float(self.noise_sp_density_spin.value()),
+            salt_ratio=float(self.noise_sp_ratio_spin.value()),
+            low=float(self.noise_uni_low_spin.value()),
+            high=float(self.noise_uni_high_spin.value()),
+            speckle_sigma=float(self.noise_speckle_sigma_spin.value()),
+        )
+
+    def set_noise_type(self, noise_type: NoiseType) -> None:
+        """Select a noise model ('gaussian', 'salt_pepper', 'uniform', 'speckle')."""
+        idx = self.noise_type_combo.findData(noise_type)
+        if idx >= 0:
+            self.noise_type_combo.setCurrentIndex(idx)
+
+    def _sync_noise_ui_metadata(self) -> None:
+        nt = str(self.noise_type_combo.currentData() or "gaussian")
+        idx = NOISE_TYPES.index(nt) if nt in NOISE_TYPES else 0
+        self.noise_params_stack.setCurrentIndex(idx)
+        spec = NOISE_MODEL_SPECS[nt]  # type: ignore[index]
+        self.noise_model_badge.setText(spec["title"].replace(" Noise", ""))
+        self.noise_formula_label.setText(spec["formula"])
+        working = self.document.get_working_image()
+        dtype_hint = ""
+        if working is not None and working.dtype in (np.float32, np.float64):
+            mn, mx = float(np.min(working)), float(np.max(working))
+            dtype_hint = " · float [0..1]" if (mn >= 0.0 and mx <= 1.0) else " · float"
+        self.noise_units_label.setText(f"Units: {spec['units']}{dtype_hint}")
+        sel = self.document.selection
+        if sel.is_active:
+            self.noise_scope_label.setText(
+                f"Scope: Selected Region ({sel.shape.upper()} {sel.width}×{sel.height})"
+            )
+        else:
+            self.noise_scope_label.setText("Scope: Entire Image (alpha preserved)")
+
+    def _on_noise_type_changed(self) -> None:
+        self._sync_noise_ui_metadata()
+        self._noise_preview_cache = None
+        if self.noise_live_preview_chk.isChecked() and self.document.has_image():
+            self._noise_timer.start()
+
+    def _on_noise_slider_sync(self, spin: QDoubleSpinBox, val: float) -> None:
+        spin.blockSignals(True)
+        spin.setValue(val)
+        spin.blockSignals(False)
+        if spin is self.noise_uni_low_spin:
+            self._enforce_uniform_low_le_high(val)
+        elif spin is self.noise_uni_high_spin:
+            self._enforce_uniform_high_ge_low(val)
+        self._noise_preview_cache = None
+        if self.noise_live_preview_chk.isChecked() and self.document.has_image():
+            self._noise_timer.start()
+
+    def _on_noise_spin_sync(self, slider: QSlider, slider_val: int) -> None:
+        slider.blockSignals(True)
+        slider.setValue(slider_val)
+        slider.blockSignals(False)
+        self._noise_preview_cache = None
+        if self.noise_live_preview_chk.isChecked() and self.document.has_image():
+            self._noise_timer.start()
+
+    def _enforce_uniform_low_le_high(self, low_val: float) -> None:
+        if low_val > self.noise_uni_high_spin.value():
+            self.noise_uni_high_spin.blockSignals(True)
+            self.noise_uni_high_slider.blockSignals(True)
+            self.noise_uni_high_spin.setValue(low_val)
+            self.noise_uni_high_slider.setValue(int(round(low_val)))
+            self.noise_uni_high_spin.blockSignals(False)
+            self.noise_uni_high_slider.blockSignals(False)
+
+    def _enforce_uniform_high_ge_low(self, high_val: float) -> None:
+        if high_val < self.noise_uni_low_spin.value():
+            self.noise_uni_low_spin.blockSignals(True)
+            self.noise_uni_low_slider.blockSignals(True)
+            self.noise_uni_low_spin.setValue(high_val)
+            self.noise_uni_low_slider.setValue(int(round(high_val)))
+            self.noise_uni_low_spin.blockSignals(False)
+            self.noise_uni_low_slider.blockSignals(False)
+
+    def _on_noise_fixed_seed_toggled(self, checked: bool) -> None:
+        self.noise_seed_spin.setEnabled(checked)
+        if not checked:
+            self.noise_seed_spin.blockSignals(True)
+            self.noise_seed_spin.setValue(self._noise_preview_seed)
+            self.noise_seed_spin.blockSignals(False)
+        self._noise_preview_cache = None
+        if self.noise_live_preview_chk.isChecked() and self.document.has_image():
+            self._noise_timer.start()
+
+    def _on_noise_seed_edited(self) -> None:
+        self._noise_preview_cache = None
+        if self.noise_fixed_seed_chk.isChecked() and self.noise_live_preview_chk.isChecked() and self.document.has_image():
+            self._noise_timer.start()
+
+    def _on_noise_live_toggled(self, checked: bool) -> None:
+        if checked and self.document.has_image() and self._active_rail_tool == "noise":
+            self.preview_noise()
+
+    def _run_noise_preview_debounced(self) -> None:
+        if self.document.has_image():
+            self.preview_noise()
+
+    def _run_noise_impl(self, *, commit: bool, force_async: bool = False) -> bool | int | None:
+        working = self.document.get_working_image()
+        if working is None:
+            if not force_async:
+                QMessageBox.information(self, "No Image Loaded", "Open an image in Editor Studio first.")
+            return None if force_async else False
+
+        params = self.current_noise_params()
+        seed = self._active_noise_seed()
+        sel = self.document.selection if self.document.selection.is_active else None
+        rev = self.document.revision
+
+        # Guarantee Apply commits the exact displayed preview buffer without resampling.
+        if (
+            commit
+            and self.document.has_preview()
+            and self._noise_preview_cache is not None
+            and self._noise_preview_cache[0] == rev
+            and self._noise_preview_cache[1] == params
+            and self._noise_preview_cache[2] == seed
+            and self._noise_preview_cache[3] == self.document.selection
+        ):
+            cached_out = self._noise_preview_cache[4]
+            return self._finalize_noise_result((rev, params, seed, self.document.selection, cached_out), commit=True)
+
+        use_async = force_async or (working.shape[0] * working.shape[1]) >= _ASYNC_PIXEL_THRESHOLD
+        if use_async:
+            self._active_job_token += 1
+            token = self._active_job_token
+            self.clear_error()
+            title = NOISE_MODEL_SPECS[params.noise_type]["title"]
+            self._set_processing_state(True, f"Synthesizing {title}…")
+            task = _EditorNoiseTask(
+                token=token,
+                commit=commit,
+                image=working,
+                params=params,
+                selection=sel,
+                seed=seed,
+                doc_revision=rev,
+            )
+            task.signals.finished.connect(self._on_async_noise_finished)
+            self._pending_tasks.append(task)
+            QThreadPool.globalInstance().start(task)
+            return token
+
+        self._active_job_token += 1
+        self._set_processing_state(False)
+        self.clear_error()
+        try:
+            out = run_noise_engine(working, params, selection=sel, seed=seed)
+        except Exception as exc:  # noqa: BLE001
+            self.show_error(str(exc))
+            return False
+        return self._finalize_noise_result((rev, params, seed, self.document.selection, out), commit=commit)
+
+    def _on_async_noise_finished(
+        self,
+        token: int,
+        commit: bool,
+        payload: Any,
+        error_msg: str,
+    ) -> None:
+        self._pending_tasks = [t for t in self._pending_tasks if getattr(t, "_token", -1) != token]
+        if token != self._active_job_token:
+            return
+        self._set_processing_state(False)
+        if error_msg or payload is None:
+            self.show_error(error_msg or "Noise synthesis failed.")
+            return
+        rev = payload[0]
+        if rev != self.document.revision:
+            return
+        self._finalize_noise_result(payload, commit=commit)
+
+    def _finalize_noise_result(
+        self,
+        payload: tuple[int, NoiseParams, int, SelectionState | None, np.ndarray],
+        *,
+        commit: bool,
+    ) -> bool:
+        rev, params, seed, raw_sel, out = payload
+        sel = raw_sel if raw_sel is not None else SelectionState()
+        title = NOISE_MODEL_SPECS[params.noise_type]["title"]
+        scope_tag = "Selection" if sel.is_active else "Full"
+        label = f"{title} ({scope_tag})"
+        if commit:
+            self.document.commit_image(out, label=label)
+            self._noise_preview_active = False
+            self._noise_preview_cache = None
+            if not self.noise_fixed_seed_chk.isChecked():
+                self._rotate_noise_preview_seed()
+            self._invalidate_dft_cache()
+            self._sync_resize_spinboxes_from_doc()
+            self._refresh_canvas(reset_view=False)
+            self._sync_ui_state()
+            self._update_op_metadata_and_bounds()
+            self.document_changed.emit()
+            self.status_message.emit(f"Applied {label}.")
+        else:
+            self._noise_preview_active = True
+            self._noise_preview_cache = (rev, params, seed, sel, out.copy())
+            self.document.set_preview(out, label=label)
+            self._refresh_canvas(reset_view=False)
+            self._sync_ui_state()
+            self.status_message.emit(f"Previewing {label} (seed={seed}).")
+        return True
+
+    def preview_noise(self) -> bool:
+        """Preview active Noise parameters cleanly from committed working image."""
+        self._noise_timer.stop()
+        res = self._run_noise_impl(commit=False, force_async=False)
+        return bool(res) if not isinstance(res, int) else True
+
+    def preview_noise_async(self) -> int | None:
+        """Execute Noise preview on background thread pool with stale-token cancellation."""
+        self._noise_timer.stop()
+        res = self._run_noise_impl(commit=False, force_async=True)
+        return res if isinstance(res, int) else None
+
+    def resample_noise(self) -> None:
+        """Switch to a fresh random seed while keeping current parameters and refresh preview."""
+        self._noise_timer.stop()
+        new_seed = generate_random_seed()
+        self._noise_preview_seed = new_seed
+        self.noise_seed_spin.blockSignals(True)
+        self.noise_seed_spin.setValue(new_seed)
+        self.noise_seed_spin.blockSignals(False)
+        self._noise_preview_cache = None
+        if self.document.has_image():
+            self.preview_noise()
+
+    def apply_noise(self) -> bool:
+        """Commit Noise onto EditorDocument history (matching displayed preview identically)."""
+        self._noise_timer.stop()
+        res = self._run_noise_impl(commit=True, force_async=False)
+        return bool(res) if not isinstance(res, int) else True
+
+    def cancel_noise_preview(self) -> bool:
+        """Discard uncommitted Noise preview without altering parameters or history."""
+        self._noise_timer.stop()
+        self._active_job_token += 1
+        self._set_processing_state(False)
+        self._noise_preview_active = False
+        self._noise_preview_cache = None
+        had = self.document.cancel_preview()
+        if had:
+            self._refresh_canvas(reset_view=False)
+            self._sync_ui_state()
+            self.status_message.emit("Cancelled Noise preview.")
+        return had
+
+    def reset_noise_controls(self) -> None:
+        """Restore Noise parameters to clean defaults and clear any active Noise preview."""
+        self._noise_timer.stop()
+        d = _NOISE_DEFAULT_PARAMS
+        pairs = (
+            (self.noise_gauss_mean_slider, self.noise_gauss_mean_spin, int(round(d.mean)), d.mean),
+            (self.noise_gauss_sigma_slider, self.noise_gauss_sigma_spin, int(round(d.sigma * 10)), d.sigma),
+            (self.noise_sp_density_slider, self.noise_sp_density_spin, int(round(d.density * 100)), d.density),
+            (self.noise_sp_ratio_slider, self.noise_sp_ratio_spin, int(round(d.salt_ratio * 100)), d.salt_ratio),
+            (self.noise_uni_low_slider, self.noise_uni_low_spin, int(round(d.low)), d.low),
+            (self.noise_uni_high_slider, self.noise_uni_high_spin, int(round(d.high)), d.high),
+            (self.noise_speckle_sigma_slider, self.noise_speckle_sigma_spin, int(round(d.speckle_sigma * 100)), d.speckle_sigma),
+        )
+        for slider, spin, s_val, sp_val in pairs:
+            slider.blockSignals(True)
+            spin.blockSignals(True)
+            slider.setValue(s_val)
+            spin.setValue(sp_val)
+            slider.blockSignals(False)
+            spin.blockSignals(False)
+        self._sync_noise_ui_metadata()
+        self.cancel_noise_preview()
+
+    # ------------------------------------------------------------------
     # Existing 25 PixelLab Operations Browser & Async Execution
     # ------------------------------------------------------------------
+    def _populate_op_list_and_combo(
+        self,
+        ops: list[Any],
+        select_tool_id: str | None = None,
+    ) -> None:
+        target_id = select_tool_id or self._current_tool_id
+        self.op_combo.blockSignals(True)
+        self.op_list.blockSignals(True)
+        self.op_combo.clear()
+        self.op_list.clear()
+        for spec in ops:
+            self.op_combo.addItem(spec.title, spec.tool_id)
+            item = QListWidgetItem(spec.title)
+            item.setData(Qt.ItemDataRole.UserRole, spec.tool_id)
+            item.setToolTip(f"{spec.category} — {spec.summary}")
+            self.op_list.addItem(item)
+        if ops:
+            idx = self.op_combo.findData(target_id)
+            chosen_idx = idx if idx >= 0 else 0
+            self.op_combo.setCurrentIndex(chosen_idx)
+            self.op_list.setCurrentRow(chosen_idx)
+        self.op_combo.blockSignals(False)
+        self.op_list.blockSignals(False)
+        if self.op_combo.count() > 0:
+            self._on_op_selected()
+
     def _on_op_search_changed(self, query: str) -> None:
         q = query.strip()
         if not q:
-            self.op_category_combo.setEnabled(True)
-            cat = str(self.op_category_combo.currentData())
+            cat = str(self.op_category_combo.currentData() or "ALL")
             self._populate_op_combo(cat, select_tool_id=self._current_tool_id)
-            self.op_match_label.setText("25 tools")
             return
 
-        self.op_category_combo.setEnabled(False)
+        # Global search across all 25 operations; sync category dropdown to ALL cleanly.
+        all_idx = self.op_category_combo.findData("ALL")
+        if all_idx >= 0 and self.op_category_combo.currentIndex() != all_idx:
+            self.op_category_combo.blockSignals(True)
+            self.op_category_combo.setCurrentIndex(all_idx)
+            self.op_category_combo.blockSignals(False)
         matches = search_editor_operations(q)
         self.op_match_label.setText(f"{len(matches)} match" + ("" if len(matches) == 1 else "es"))
-        self.op_combo.blockSignals(True)
-        self.op_combo.clear()
-        for spec in matches:
-            self.op_combo.addItem(f"{spec.title}", spec.tool_id)
-        self.op_combo.blockSignals(False)
-        if self.op_combo.count() > 0:
-            idx = self.op_combo.findData(self._current_tool_id)
-            self.op_combo.setCurrentIndex(idx if idx >= 0 else 0)
-            self._on_op_selected()
+        self._populate_op_list_and_combo(matches, select_tool_id=self._current_tool_id)
 
     def _populate_op_combo(self, category: str, select_tool_id: str | None = None) -> None:
         grouped = list_operations_by_category()
-        ops = grouped.get(category, [])
-        self.op_combo.blockSignals(True)
-        self.op_combo.clear()
-        for spec in ops:
-            self.op_combo.addItem(spec.title, spec.tool_id)
-        if select_tool_id:
-            idx = self.op_combo.findData(select_tool_id)
-            if idx >= 0:
-                self.op_combo.setCurrentIndex(idx)
-        self.op_combo.blockSignals(False)
-        if self.op_combo.count() > 0:
-            self._on_op_selected()
+        if category == "ALL":
+            ops = [spec for cat in EDITOR_CATEGORY_ORDER for spec in grouped.get(cat, [])]
+            self.op_match_label.setText("25 ops")
+        else:
+            ops = grouped.get(category, [])
+            self.op_match_label.setText(f"{len(ops)} ops")
+        self._populate_op_list_and_combo(ops, select_tool_id=select_tool_id)
 
     def _on_op_category_changed(self) -> None:
-        if self.op_search_input.text().strip():
-            self.op_search_input.blockSignals(True)
-            self.op_search_input.clear()
-            self.op_search_input.blockSignals(False)
-            self.op_match_label.setText("25 tools")
-        cat = str(self.op_category_combo.currentData())
-        self._populate_op_combo(cat)
+        cat = str(self.op_category_combo.currentData() or "ALL")
+        q = self.op_search_input.text().strip()
+        if q:
+            matches = search_editor_operations(q, category=cat)
+            self.op_match_label.setText(f"{len(matches)} match" + ("" if len(matches) == 1 else "es"))
+            self._populate_op_list_and_combo(matches, select_tool_id=self._current_tool_id)
+        else:
+            self._populate_op_combo(cat, select_tool_id=self._current_tool_id)
+
+    def _on_op_list_item_clicked(self, item: QListWidgetItem) -> None:
+        tid = item.data(Qt.ItemDataRole.UserRole)
+        if not tid:
+            return
+        idx = self.op_combo.findData(tid)
+        if idx >= 0 and self.op_combo.currentIndex() != idx:
+            self.op_combo.setCurrentIndex(idx)
 
     def _on_op_details_toggled(self, expanded: bool) -> None:
         self.btn_toggle_op_details.setText(
@@ -2365,13 +3070,11 @@ class EditorStudioPage(QWidget):
         if not tid:
             return
         self._current_tool_id = str(tid)
-        spec = get_editor_operation(self._current_tool_id)
-        if self.op_search_input.text().strip():
-            cat_idx = self.op_category_combo.findData(spec.category)
-            if cat_idx >= 0:
-                self.op_category_combo.blockSignals(True)
-                self.op_category_combo.setCurrentIndex(cat_idx)
-                self.op_category_combo.blockSignals(False)
+        idx = self.op_combo.currentIndex()
+        if 0 <= idx < self.op_list.count() and self.op_list.currentRow() != idx:
+            self.op_list.blockSignals(True)
+            self.op_list.setCurrentRow(idx)
+            self.op_list.blockSignals(False)
         self._populate_operation_params(self._current_tool_id)
         self._sync_op_compatibility_ui()
 
@@ -2382,7 +3085,6 @@ class EditorStudioPage(QWidget):
         self.op_search_input.clear()
         self.op_search_input.blockSignals(False)
         self.op_category_combo.setEnabled(True)
-        self.op_match_label.setText("25 tools")
         cat_idx = self.op_category_combo.findData(spec.category)
         if cat_idx >= 0:
             self.op_category_combo.blockSignals(True)
@@ -2390,7 +3092,7 @@ class EditorStudioPage(QWidget):
             self.op_category_combo.blockSignals(False)
         self._populate_op_combo(spec.category, select_tool_id=tool_id)
         if switch_tab:
-            self._on_left_tool_selected("ops", switch_tab=True)
+            self.select_tool("ops", switch_tab=True)
 
     def _clear_op_params_layout(self) -> None:
         self._param_widgets.clear()
@@ -2417,6 +3119,7 @@ class EditorStudioPage(QWidget):
                     chk.setToolTip(p.tooltip)
                     if tool_id == "ideal_low_pass_dft" and p.name == "preserve_color":
                         chk.toggled.connect(lambda _c: self._sync_op_compatibility_ui())
+                    chk.toggled.connect(self._on_op_param_changed)
                     self.op_params_layout.addWidget(chk)
                     self._param_widgets[p.name] = (p, chk)
                 elif p.kind == "choice":
@@ -2424,12 +3127,14 @@ class EditorStudioPage(QWidget):
                     lbl.setToolTip(p.tooltip)
                     self.op_params_layout.addWidget(lbl)
                     combo = QComboBox()
+                    combo.setMinimumWidth(0)
                     combo.setToolTip(p.tooltip)
                     for text, data in p.choices:
                         combo.addItem(text, data)
                     idx = combo.findData(p.default)
                     if idx >= 0:
                         combo.setCurrentIndex(idx)
+                    combo.currentIndexChanged.connect(self._on_op_param_changed)
                     self.op_params_layout.addWidget(combo)
                     self._param_widgets[p.name] = (p, combo)
                 elif p.kind == "int":
@@ -2458,6 +3163,7 @@ class EditorStudioPage(QWidget):
                         slider.setToolTip(p.tooltip)
                         slider.valueChanged.connect(lambda v, sp=spin: self._sync_dft_slider(sp, v))
                         spin.valueChanged.connect(lambda v, sl=slider: self._sync_dft_spin(sl, v))
+                        spin.valueChanged.connect(self._on_op_param_changed)
                         wl.addWidget(slider)
                         self.op_params_layout.addWidget(wrap)
                         self._param_widgets[p.name] = (p, (spin, slider))
@@ -2480,6 +3186,7 @@ class EditorStudioPage(QWidget):
                         spin.setMinimumWidth(0)
                         spin.setFixedWidth(88)
                         spin.setToolTip(p.tooltip)
+                        spin.valueChanged.connect(self._on_op_param_changed)
                         rl.addWidget(spin)
                         self.op_params_layout.addWidget(row)
                         self._param_widgets[p.name] = (p, spin)
@@ -2503,12 +3210,17 @@ class EditorStudioPage(QWidget):
                     dspin.setMinimumWidth(0)
                     dspin.setFixedWidth(92)
                     dspin.setToolTip(p.tooltip)
+                    dspin.valueChanged.connect(self._on_op_param_changed)
                     rl.addWidget(dspin)
                     self.op_params_layout.addWidget(row)
                     self._param_widgets[p.name] = (p, dspin)
 
         self._update_op_metadata_and_bounds()
         self._sync_op_compatibility_ui()
+
+    def _on_op_param_changed(self) -> None:
+        if hasattr(self, "op_auto_preview_chk") and self.op_auto_preview_chk.isChecked() and self.document.has_image():
+            self._op_auto_timer.start()
 
     def _sync_dft_slider(self, spin: QSpinBox, val: int) -> None:
         spin.blockSignals(True)
@@ -2554,6 +3266,7 @@ class EditorStudioPage(QWidget):
     def _sync_op_compatibility_ui(self) -> None:
         spec = get_editor_operation(self._current_tool_id)
         cap = spec.capability
+        self.op_selected_title.setText(spec.title)
         self.op_summary_label.setText(spec.summary)
         self.op_details_label.setText(spec.details or spec.summary)
         self.op_source_badge.setText(f"Source: {spec.source_file}")
@@ -2566,6 +3279,15 @@ class EditorStudioPage(QWidget):
         self.op_cap_badge.setObjectName(badge_name)
         self.op_cap_badge.style().unpolish(self.op_cap_badge)
         self.op_cap_badge.style().polish(self.op_cap_badge)
+
+        if spec.supports_selection:
+            self.op_sel_badge.setText("Selection OK")
+            self.op_sel_badge.setObjectName("SelBadgeOk")
+        else:
+            self.op_sel_badge.setText("Full Image Only")
+            self.op_sel_badge.setObjectName("SelBadgeFull")
+        self.op_sel_badge.style().unpolish(self.op_sel_badge)
+        self.op_sel_badge.style().polish(self.op_sel_badge)
 
         working = self.document.get_working_image()
         is_color = working is not None and working.ndim == 3
@@ -2861,8 +3583,16 @@ class EditorStudioPage(QWidget):
         if has_prev:
             self.preview_label.setText(f"Previewing: {self.document.preview_label} (uncommitted)")
 
-        for btn in self.tool_rail_buttons.values():
-            btn.setEnabled(has_img)
+        for key, btn in self.tool_rail_buttons.items():
+            btn.setEnabled(has_img or key == "pan")
+
+        if hasattr(self, "btn_noise_preview"):
+            self.btn_noise_preview.setEnabled(has_img and not self._is_processing)
+            self.btn_noise_apply.setEnabled(has_img and not self._is_processing)
+            self.btn_noise_cancel.setEnabled(has_img and has_prev and self._noise_preview_active)
+            self.btn_noise_resample.setEnabled(has_img and not self._is_processing)
+            self.btn_noise_reset.setEnabled(has_img)
+            self._sync_noise_ui_metadata()
 
         display = self.document.get_display_image()
         if display is not None:
