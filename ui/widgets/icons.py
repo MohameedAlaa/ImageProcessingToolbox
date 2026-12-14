@@ -118,6 +118,20 @@ _SVG_PATHS: dict[str, str] = {
     "chevron_right": (
         '<path d="M9 6l6 6-6 6" stroke="{c}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
     ),
+    "chevron_down": (
+        '<path d="M6 9l6 6 6-6" stroke="{c}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
+    ),
+    "noise": (
+        '<rect x="3" y="3" width="18" height="18" rx="2.5" stroke="{c}" stroke-width="1.7"/>'
+        '<circle cx="7.5" cy="8" r="1.1" fill="{c}"/>'
+        '<circle cx="12.5" cy="7.5" r="0.9" fill="{c}" opacity="0.8"/>'
+        '<circle cx="16.5" cy="9.5" r="1.2" fill="{c}"/>'
+        '<circle cx="9.5" cy="12" r="1.2" fill="{c}" opacity="0.85"/>'
+        '<circle cx="14.5" cy="13" r="1.0" fill="{c}"/>'
+        '<circle cx="7.5" cy="16" r="1.0" fill="{c}" opacity="0.75"/>'
+        '<circle cx="12" cy="16.5" r="1.1" fill="{c}"/>'
+        '<circle cx="16.5" cy="16" r="0.9" fill="{c}" opacity="0.85"/>'
+    ),
     "frequency": (
         '<circle cx="12" cy="12" r="8.5" stroke="{c}" stroke-width="1.6"/>'
         '<path d="M5 12c2.2-4.5 4.8-4.5 7 0s4.8 4.5 7 0" stroke="{c}" stroke-width="1.8" stroke-linecap="round"/>'

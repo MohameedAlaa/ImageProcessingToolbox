@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 
 from core.image_io import SUPPORTED_EXTENSIONS, load_image
 from core.image_state import ImageState
+from editor.operation_adapter import EDITOR_OPERATIONS
 from ui.pages.base_tool_page import BaseToolPage
 from ui.pages.basics_pages import (
     GrayscaleConversionPage,
@@ -188,9 +189,18 @@ class MainWindow(QMainWindow):
         self._tool_pages: dict[str, BaseToolPage] = {}
         self._nav_buttons: dict[str, QPushButton] = {}
         self._nav_labels: dict[str, str] = {}
-        self._category_headers: dict[str, QLabel] = {}
+        self._workspace_buttons: dict[str, QPushButton] = {}
+        self._workspace_labels: dict[str, str] = {}
+        self._editor_nav_buttons: dict[str, QPushButton] = {}
+        self._editor_nav_labels: dict[str, str] = {}
+        self._editor_nav_headers: dict[str, QLabel] = {}
+        self._editor_nav_group_keys: dict[str, list[str]] = {}
+        self._ocr_nav_actions: dict[str, tuple[QPushButton, str]] = {}
+        self._category_headers: dict[str, QPushButton | QLabel] = {}
+        self._category_expanded: dict[str, bool] = {}
         self._category_tool_ids: dict[str, list[str]] = {}
         self._active_key: str = "dashboard"
+        self._active_workspace: str = "dashboard"
         self._sidebar_collapsed: bool = False
 
         # STAGE 2: Assemble top HeaderBar, collapsible Left Sidebar, and central QStackedWidget.
@@ -319,6 +329,66 @@ class MainWindow(QMainWindow):
 
         return header
 
+    _EDITOR_SIDEBAR_GROUPS: tuple[tuple[str, str, tuple[tuple[str, str, str, str, str], ...]], ...] = (
+        (
+            "canvas",
+            "CANVAS",
+            (
+                ("pan", "hand", "  Pan", "Move / Pan Canvas (V)", "pan move canvas drag hand"),
+                ("select", "select_rect", "  Selection", "Selection Mask — Rectangle / Ellipse (M)", "selection mask marquee rect ellipse feather invert"),
+            ),
+        ),
+        (
+            "geometry",
+            "GEOMETRY",
+            (
+                ("crop", "crop", "  Crop", "Crop Frame (C)", "crop trim aspect ratio"),
+                ("rotate", "rotate_cw", "  Rotate", "Rotate Image (R)", "rotate angle cw ccw 180 free"),
+                ("flip", "flip_h", "  Flip", "Flip Horizontal / Vertical (F)", "flip mirror horizontal vertical"),
+                ("resize", "resize", "  Resize", "Resize Dimensions (S)", "resize scale dimensions interpolation"),
+            ),
+        ),
+        (
+            "adjustments",
+            "ADJUSTMENTS",
+            (
+                ("adjust", "sliders", "  Light && Color", "Light & Color Adjustments (A)", "adjustments brightness contrast exposure gamma saturation vibrance hue temp tint"),
+            ),
+        ),
+        (
+            "effects",
+            "EFFECTS",
+            (
+                ("noise", "noise", "  Noise", "Noise Synthesis — Gaussian, Salt & Pepper, Uniform, Speckle (N)", "noise gaussian salt pepper uniform speckle random grain effects"),
+            ),
+        ),
+        (
+            "classic",
+            "CLASSIC PROCESSING",
+            (
+                ("ops", "basics", "  PixelLab Ops (25)", "PixelLab Ops — 25 Classic Operations (P)", "pixellab ops 25 classic filter sobel dft clahe edge blur"),
+            ),
+        ),
+    )
+
+    _EDITOR_TOOL_CRUMBS: dict[str, str] = {
+        "pan": "Pan",
+        "select": "Selection",
+        "crop": "Crop",
+        "rotate": "Rotate",
+        "flip": "Flip",
+        "resize": "Resize",
+        "adjust": "Light & Color",
+        "noise": "Noise",
+        "ops": "PixelLab Ops",
+        "history": "History",
+    }
+
+    @property
+    def active_workspace(self) -> str:
+        """Return active top-level workspace key ('dashboard', 'editor_studio', 'plate_recognition')."""
+        return self._active_workspace
+
     def _build_sidebar(self) -> QFrame:
         self.sidebar_frame = QFrame()
         self.sidebar_frame.setObjectName("Sidebar")
@@ -328,30 +398,69 @@ class MainWindow(QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
+        # ---- Permanent 3-Workspace Switcher ----
+        self.workspace_switcher_frame = QFrame()
+        self.workspace_switcher_frame.setObjectName("WorkspaceSwitcher")
+        ws_lay = QVBoxLayout(self.workspace_switcher_frame)
+        ws_lay.setContentsMargins(8, 8, 8, 8)
+        ws_lay.setSpacing(3)
+
+        ws_hdr = QLabel("WORKSPACES")
+        ws_hdr.setObjectName("CategoryHeader")
+        ws_hdr.setStyleSheet("padding: 2px 8px 3px 8px;")
+        ws_lay.addWidget(ws_hdr)
+        self._category_headers["workspaces"] = ws_hdr
+
+        ws_specs = (
+            ("dashboard", "dashboard", "  Dashboard", "Dashboard — 33 Academic Operations & 9 Categories"),
+            ("editor_studio", "editor", "  Editor Studio", "Editor Studio — Interactive Canvas, Noise & 25 Ops"),
+            ("plate_recognition", "plate_ocr", "  Arabic Plate OCR", "Applied AI — Egyptian Vehicle License Plate Recognition"),
+        )
+        for key, icon_name, label, tip in ws_specs:
+            btn = QPushButton(label)
+            btn.setProperty("variant", "workspace_nav")
+            btn.setIcon(make_icon(icon_name, PALETTE["accent_primary"], 15))
+            btn.setToolTip(tip)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda _c=False, k=key: self.navigate_to(k))
+            ws_lay.addWidget(btn)
+            self._workspace_buttons[key] = btn
+            self._workspace_labels[key] = label
+            if key != "dashboard":
+                self._nav_buttons[key] = btn
+                self._nav_labels[key] = label
+        outer.addWidget(self.workspace_switcher_frame)
+
+        # ---- Contextual Filter Box (Dashboard & Editor Studio) ----
         self._sidebar_search_wrap = QWidget()
         search_wrap_layout = QVBoxLayout(self._sidebar_search_wrap)
-        search_wrap_layout.setContentsMargins(10, 10, 10, 6)
+        search_wrap_layout.setContentsMargins(10, 8, 10, 6)
         search_wrap_layout.setSpacing(0)
 
         self.sidebar_search_input = QLineEdit()
         self.sidebar_search_input.setObjectName("SidebarSearch")
-        self.sidebar_search_input.setPlaceholderText("Filter tools…")
+        self.sidebar_search_input.setPlaceholderText("Filter workspace tools…")
         self.sidebar_search_input.setClearButtonEnabled(True)
         self.sidebar_search_input.textChanged.connect(self._filter_sidebar)
         search_wrap_layout.addWidget(self.sidebar_search_input)
         outer.addWidget(self._sidebar_search_wrap)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        outer.addWidget(scroll, stretch=1)
-        self.sidebar_scroll_area = scroll
+        # ---- Contextual Sidebar Stack (0=Dashboard, 1=Editor Studio, 2=Arabic Plate OCR) ----
+        self.sidebar_context_stack = QStackedWidget()
+        outer.addWidget(self.sidebar_context_stack, stretch=1)
 
-        nav_container = QWidget()
-        scroll.setWidget(nav_container)
-        nav_layout = QVBoxLayout(nav_container)
-        nav_layout.setContentsMargins(8, 6, 8, 12)
-        nav_layout.setSpacing(2)
+        # Context 0: Dashboard Academic Toolbox (Dashboard Overview + 9 Categories / 33 Ops)
+        dash_scroll = QScrollArea()
+        dash_scroll.setWidgetResizable(True)
+        dash_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._dashboard_nav_scroll = dash_scroll
+        self.sidebar_scroll_area = dash_scroll
+
+        dash_container = QWidget()
+        dash_scroll.setWidget(dash_container)
+        dash_layout = QVBoxLayout(dash_container)
+        dash_layout.setContentsMargins(8, 4, 8, 12)
+        dash_layout.setSpacing(2)
 
         dash_btn = QPushButton("  Dashboard Overview")
         dash_btn.setProperty("variant", "nav")
@@ -359,25 +468,19 @@ class MainWindow(QMainWindow):
         dash_btn.setToolTip("Dashboard Overview")
         dash_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         dash_btn.clicked.connect(lambda: self.navigate_to("dashboard"))
-        nav_layout.addWidget(dash_btn)
+        dash_layout.addWidget(dash_btn)
         self._nav_buttons["dashboard"] = dash_btn
         self._nav_labels["dashboard"] = "  Dashboard Overview"
 
-        editor_btn = QPushButton("  Editor Studio")
-        editor_btn.setProperty("variant", "nav")
-        editor_btn.setIcon(make_icon("editor", PALETTE["accent_primary"], 15))
-        editor_btn.setToolTip("Editor Studio — Independent Interactive Image Editor")
-        editor_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        editor_btn.clicked.connect(lambda: self.navigate_to("editor_studio"))
-        nav_layout.addWidget(editor_btn)
-        self._nav_buttons["editor_studio"] = editor_btn
-        self._nav_labels["editor_studio"] = "  Editor Studio"
-
         for cat in CATEGORIES:
-            cat_label = QLabel(cat.title.upper())
-            cat_label.setObjectName("CategoryHeader")
-            nav_layout.addWidget(cat_label)
-            self._category_headers[cat.key] = cat_label
+            cat_btn = QPushButton(f"▾ {cat.title.upper()}")
+            cat_btn.setProperty("variant", "cat_header")
+            cat_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            cat_btn.setToolTip(f"Expand or collapse {cat.title}")
+            cat_btn.clicked.connect(lambda _c=False, ckey=cat.key: self.toggle_category(ckey))
+            dash_layout.addWidget(cat_btn)
+            self._category_headers[cat.key] = cat_btn
+            self._category_expanded[cat.key] = True
             self._category_tool_ids[cat.key] = []
 
             for tool_id, tool_name in cat.tools:
@@ -389,31 +492,120 @@ class MainWindow(QMainWindow):
                 btn.setToolTip(f"{cat.title}: {clean_name}")
                 btn.setCursor(Qt.CursorShape.PointingHandCursor)
                 btn.clicked.connect(lambda _checked=False, tid=tool_id: self.navigate_to(tid))
-                nav_layout.addWidget(btn)
+                dash_layout.addWidget(btn)
                 self._nav_buttons[tool_id] = btn
                 self._nav_labels[tool_id] = btn_text
                 self._category_tool_ids[cat.key].append(tool_id)
 
-        # Dedicated Applied AI section placed clearly after the 9 academic categories
+        dash_layout.addStretch(1)
+        self.sidebar_context_stack.addWidget(dash_scroll)
+
+        # Context 1: Editor Studio Contextual Tool Navigation (5 groups)
+        ed_scroll = QScrollArea()
+        ed_scroll.setWidgetResizable(True)
+        ed_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._editor_nav_scroll = ed_scroll
+
+        ed_container = QWidget()
+        ed_scroll.setWidget(ed_container)
+        ed_layout = QVBoxLayout(ed_container)
+        ed_layout.setContentsMargins(8, 4, 8, 12)
+        ed_layout.setSpacing(2)
+
+        for grp_key, grp_title, items in self._EDITOR_SIDEBAR_GROUPS:
+            grp_hdr = QLabel(grp_title)
+            grp_hdr.setObjectName("CategoryHeader")
+            ed_layout.addWidget(grp_hdr)
+            self._editor_nav_headers[grp_key] = grp_hdr
+            self._editor_nav_group_keys[grp_key] = []
+
+            for tkey, icon_name, label, tip, _kw in items:
+                btn = QPushButton(label)
+                btn.setProperty("variant", "nav")
+                btn.setCheckable(True)
+                btn.setChecked(tkey == "pan")
+                btn.setIcon(make_icon(icon_name, PALETTE["text_secondary"], 14))
+                btn.setToolTip(tip)
+                btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn.clicked.connect(lambda _c=False, k=tkey: self._on_editor_sidebar_tool_clicked(k))
+                ed_layout.addWidget(btn)
+                self._editor_nav_buttons[tkey] = btn
+                self._editor_nav_labels[tkey] = label
+                self._editor_nav_group_keys[grp_key].append(tkey)
+
+        ed_layout.addStretch(1)
+        self.sidebar_context_stack.addWidget(ed_scroll)
+
+        # Context 2: Arabic Plate OCR Contextual Sidebar
+        ocr_scroll = QScrollArea()
+        ocr_scroll.setWidgetResizable(True)
+        ocr_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._ocr_nav_scroll = ocr_scroll
+
+        ocr_container = QWidget()
+        ocr_scroll.setWidget(ocr_container)
+        ocr_layout = QVBoxLayout(ocr_container)
+        ocr_layout.setContentsMargins(8, 6, 8, 12)
+        ocr_layout.setSpacing(6)
+
         applied_hdr = QLabel("APPLIED AI")
         applied_hdr.setObjectName("CategoryHeader")
-        nav_layout.addWidget(applied_hdr)
+        ocr_layout.addWidget(applied_hdr)
         self._category_headers["applied_ai"] = applied_hdr
 
-        for spec in APPLIED_AI_WORKSPACES:
-            btn_text = f"  {spec.title}"
-            btn = QPushButton(btn_text)
-            btn.setProperty("variant", "nav")
-            btn.setIcon(make_icon(spec.icon, PALETTE["accent_primary"], 15))
-            btn.setToolTip(f"{spec.section_title}: {spec.title} — {spec.subtitle}")
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.clicked.connect(lambda _checked=False, key=spec.key: self.navigate_to(key))
-            nav_layout.addWidget(btn)
-            self._nav_buttons[spec.key] = btn
-            self._nav_labels[spec.key] = btn_text
+        ocr_card = QFrame()
+        ocr_card.setObjectName("MatrixCell")
+        oc_lay = QVBoxLayout(ocr_card)
+        oc_lay.setContentsMargins(10, 10, 10, 10)
+        oc_lay.setSpacing(6)
+        oc_title = QLabel("Egyptian License Plate Recognition")
+        oc_title.setObjectName("SectionTitle")
+        oc_title.setWordWrap(True)
+        oc_lay.addWidget(oc_title)
+        oc_desc = QLabel(
+            "Dedicated Applied AI workspace:\n"
+            "• YOLOv9 Plate Detection\n"
+            "• Perspective Rectification\n"
+            "• PP-OCRv5 Arabic Recognition\n"
+            "• RTL Normalization & Validation\n"
+            "• Manual ROI & Editable Results"
+        )
+        oc_desc.setObjectName("MutedText")
+        oc_desc.setWordWrap(True)
+        oc_lay.addWidget(oc_desc)
+        ocr_layout.addWidget(ocr_card)
 
-        nav_layout.addStretch(1)
+        for act_key, icon_name, label, tip, cb in (
+            ("ocr_open", "upload", "  Open Vehicle Image", "Load a vehicle photo for ANPR (Ctrl+O)", self.open_image_dialog),
+            ("ocr_run", "play", "  Run Recognition", "Run plate detection & Arabic OCR (F5)", self._run_active_tool),
+            ("ocr_export", "save", "  Export Results", "Export recognized plate data & annotated output (Ctrl+S)", self._save_active_tool),
+        ):
+            btn = QPushButton(label)
+            btn.setProperty("variant", "nav")
+            btn.setIcon(make_icon(icon_name, PALETTE["accent_primary"], 14))
+            btn.setToolTip(tip)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(cb)
+            ocr_layout.addWidget(btn)
+            self._ocr_nav_actions[act_key] = (btn, label)
+
+        ocr_layout.addStretch(1)
+        self.sidebar_context_stack.addWidget(ocr_scroll)
+
         return self.sidebar_frame
+
+    def toggle_category(self, category_key: str) -> None:
+        """Expand or collapse a Dashboard academic category in the sidebar."""
+        if category_key not in self._category_expanded:
+            return
+        expanded = not self._category_expanded[category_key]
+        self._category_expanded[category_key] = expanded
+        hdr_btn = self._category_headers.get(category_key)
+        cat = next((c for c in CATEGORIES if c.key == category_key), None)
+        if isinstance(hdr_btn, QPushButton) and cat is not None:
+            arrow = "▾" if expanded else "▸"
+            hdr_btn.setText(f"{arrow} {cat.title.upper()}")
+        self._filter_sidebar(self.sidebar_search_input.text())
 
     def toggle_sidebar(self) -> None:
         """Toggle the left navigation sidebar between expanded list and compact icon rail."""
@@ -425,18 +617,30 @@ class MainWindow(QMainWindow):
         self.sidebar_frame.setFixedWidth(
             self.COLLAPSED_SIDEBAR_WIDTH if collapsed else self.EXPANDED_SIDEBAR_WIDTH
         )
-        self._sidebar_search_wrap.setVisible(not collapsed)
+        show_search = (not collapsed) and (self._active_workspace != "plate_recognition")
+        self._sidebar_search_wrap.setVisible(show_search)
 
         for hdr in self._category_headers.values():
             hdr.setVisible(not collapsed)
+        for hdr in self._editor_nav_headers.values():
+            hdr.setVisible(not collapsed)
 
+        for key, btn in self._workspace_buttons.items():
+            btn.setText("" if collapsed else self._workspace_labels[key])
         for key, btn in self._nav_buttons.items():
-            btn.setText("" if collapsed else self._nav_labels[key])
+            if key not in self._workspace_buttons:
+                btn.setText("" if collapsed else self._nav_labels[key])
+        for key, btn in self._editor_nav_buttons.items():
+            btn.setText("" if collapsed else self._editor_nav_labels[key])
+        for btn, label in self._ocr_nav_actions.values():
+            btn.setText("" if collapsed else label)
 
         if not collapsed:
             self._filter_sidebar(self.sidebar_search_input.text())
         else:
             for btn in self._nav_buttons.values():
+                btn.setVisible(True)
+            for btn in self._editor_nav_buttons.values():
                 btn.setVisible(True)
 
     @property
@@ -448,47 +652,56 @@ class MainWindow(QMainWindow):
         if self._sidebar_collapsed:
             return
         q = query.strip().lower()
-        self._nav_buttons["dashboard"].setVisible(True)
         q_tokens = [tok for tok in q.split() if tok]
-        editor_haystack = "editor studio interactive crop rotate flip resize selection adjustments undo redo"
-        self._nav_buttons["editor_studio"].setVisible(
-            not q
-            or q in editor_haystack
-            or (bool(q_tokens) and all(tok in editor_haystack for tok in q_tokens))
-        )
+
+        # Contextual Filter: Dashboard
+        if "dashboard" in self._nav_buttons:
+            self._nav_buttons["dashboard"].setVisible(True)
         for cat in CATEGORIES:
             any_visible = False
             cat_match = q in cat.title.lower() if q else False
+            is_expanded = self._category_expanded.get(cat.key, True)
             for tool_id in self._category_tool_ids[cat.key]:
                 label_text = self._nav_labels[tool_id].lower()
                 keywords = _TOOL_KEYWORDS.get(tool_id, "")
                 page = self._tool_pages.get(tool_id)
                 subtitle = page._subtitle_label.text().lower() if page is not None else ""
-                visible = (
-                    not q
-                    or cat_match
-                    or q in label_text
-                    or q in keywords
-                    or q in subtitle
-                )
+                if not q:
+                    visible = is_expanded
+                else:
+                    hay = f"{label_text} {keywords} {subtitle}"
+                    visible = cat_match or (q in hay) or (len(q_tokens) > 1 and all(t in hay for t in q_tokens))
                 self._nav_buttons[tool_id].setVisible(visible)
                 if visible:
                     any_visible = True
-            self._category_headers[cat.key].setVisible(any_visible)
+            hdr = self._category_headers[cat.key]
+            hdr.setVisible((not q) or any_visible)
 
-        any_applied_visible = False
-        q_tokens = [tok for tok in q.split() if tok]
-        for spec in APPLIED_AI_WORKSPACES:
-            haystack = " ".join(
-                (spec.section_title, spec.title, spec.subtitle, *spec.aliases)
-            ).lower()
-            visible = not q or q in haystack or (
-                bool(q_tokens) and all(tok in haystack for tok in q_tokens)
-            )
-            self._nav_buttons[spec.key].setVisible(visible)
-            if visible:
-                any_applied_visible = True
-        self._category_headers["applied_ai"].setVisible(any_applied_visible)
+        # Contextual Filter: Editor Studio
+        for grp_key, _grp_title, items in self._EDITOR_SIDEBAR_GROUPS:
+            grp_match = q in _grp_title.lower() if q else False
+            any_ed = False
+            for tkey, _ic, label, tip, kw in items:
+                hay = f"{label} {tip} {kw}".lower()
+                visible = (
+                    (not q)
+                    or grp_match
+                    or (q in hay)
+                    or (len(q_tokens) > 1 and all(t in hay for t in q_tokens))
+                )
+                self._editor_nav_buttons[tkey].setVisible(visible)
+                if visible:
+                    any_ed = True
+            self._editor_nav_headers[grp_key].setVisible(any_ed)
+
+    def _on_editor_sidebar_tool_clicked(self, tool_key: str) -> None:
+        if self._active_workspace != "editor_studio":
+            self.navigate_to("editor_studio")
+        self.editor_page.select_tool(tool_key, switch_tab=True)
+
+    def _on_editor_active_tool_changed(self, tool_key: str) -> None:
+        if self._active_workspace == "editor_studio":
+            self._update_breadcrumb_for_key("editor_studio", editor_tool=tool_key)
 
     def _register_pages(self) -> None:
         self.dashboard_page = DashboardPage(self.image_state)
@@ -502,6 +715,8 @@ class MainWindow(QMainWindow):
         self.editor_page.status_message.connect(self.statusBar().showMessage)
         self.editor_page.send_to_toolbox_requested.connect(self._receive_image_from_editor)
         self.editor_page.document_changed.connect(self._on_editor_document_changed)
+        self.editor_page.active_tool_changed.connect(self._on_editor_active_tool_changed)
+        self.editor_page.bind_external_nav_buttons(self._editor_nav_buttons)
         self._add_page("editor_studio", self.editor_page)
 
         try:
@@ -569,11 +784,18 @@ class MainWindow(QMainWindow):
     def _build_search_dialog(self) -> ToolSearchDialog:
         entries: list[ToolSearchEntry] = [
             ToolSearchEntry(
+                tool_id="dashboard",
+                title="Dashboard Overview",
+                category="Dashboard",
+                subtitle="Academic Image Processing Toolbox — 33 operations across 9 categories",
+                keywords="dashboard home overview academic toolbox 33",
+            ),
+            ToolSearchEntry(
                 tool_id="editor_studio",
                 title="Editor Studio",
-                category="Workspaces",
-                subtitle="Independent interactive editor with Crop, Selection, Adjustments & 25 PixelLab ops",
-                keywords="editor studio interactive crop rotate flip resize selection adjustments undo redo",
+                category="Editor Studio",
+                subtitle="Independent interactive editor with Canvas tools, Noise, and 25 PixelLab ops",
+                keywords="editor studio interactive crop rotate flip resize selection adjustments noise undo redo",
             ),
             *[
                 ToolSearchEntry(
@@ -586,6 +808,7 @@ class MainWindow(QMainWindow):
                 for spec in APPLIED_AI_WORKSPACES
             ],
         ]
+        # Dashboard 33 academic operations grouped by the 9 categories
         for cat in CATEGORIES:
             for tool_id, tool_name in cat.tools:
                 page = self._tool_pages.get(tool_id)
@@ -600,12 +823,43 @@ class MainWindow(QMainWindow):
                         keywords=_TOOL_KEYWORDS.get(tool_id, ""),
                     )
                 )
+
+        # Editor Studio contextual tools (including Noise and PixelLab Ops)
+        editor_entries: tuple[tuple[str, str, str, str, str], ...] = (
+            ("editor:noise", "Noise", "Editor Studio · Effects", "Synthesize Gaussian, Salt & Pepper, Uniform, or Speckle grain", "noise gaussian salt pepper uniform speckle random grain effects"),
+            ("editor:adjust", "Light & Color Adjustments", "Editor Studio · Adjustments", "Live Brightness, Contrast, Exposure, Gamma, Saturation, Vibrance, Hue, Temp, Tint", "adjustments brightness contrast exposure gamma saturation vibrance hue temp tint"),
+            ("editor:ops", "PixelLab Ops (25)", "Editor Studio · Classic Processing", "Browse and run all 25 classic operations in Editor Studio", "pixellab ops 25 classic operations"),
+            ("editor:pan", "Pan Canvas", "Editor Studio · Canvas", "Drag and zoom around the Editor Studio canvas", "pan move hand zoom canvas"),
+            ("editor:select", "Selection Mask", "Editor Studio · Canvas", "Rectangular or elliptical selection mask with feather and invert", "selection mask marquee rect ellipse feather invert"),
+            ("editor:crop", "Crop Frame", "Editor Studio · Geometry", "Interactive aspect-ratio and numeric canvas crop", "crop frame trim aspect"),
+            ("editor:rotate", "Rotate Tool", "Editor Studio · Geometry", "Quick 90°/180° turns or free-angle rotation", "rotate angle 90 180 free"),
+            ("editor:flip", "Flip Tool", "Editor Studio · Geometry", "Mirror horizontally or vertically", "flip mirror horizontal vertical"),
+            ("editor:resize", "Resize Image", "Editor Studio · Geometry", "Scale dimensions with aspect lock and interpolation modes", "resize dimensions scale bilinear bicubic nearest area"),
+            ("editor:history", "Edit History", "Editor Studio · History", "Jump across Undo/Redo snapshots inside Editor Studio", "history undo redo timeline snapshots"),
+        )
+        for tid, title, cat_name, sub, kw in editor_entries:
+            entries.append(
+                ToolSearchEntry(tool_id=tid, title=title, category=cat_name, subtitle=sub, keywords=kw)
+            )
+
+        # 25 Editor Ops quick launchers (scoped cleanly under Editor Studio · PixelLab Ops)
+        for spec in EDITOR_OPERATIONS.values():
+            entries.append(
+                ToolSearchEntry(
+                    tool_id=f"editor_op:{spec.tool_id}",
+                    title=f"PixelLab Ops: {spec.title}",
+                    category=f"Editor Studio · {spec.category}",
+                    subtitle=spec.summary,
+                    keywords=f"pixellab ops editor {spec.keywords} {spec.category.lower()}",
+                )
+            )
+
         dlg = ToolSearchDialog(entries, parent=self)
         dlg.tool_selected.connect(self.navigate_to)
         return dlg
 
     def open_tool_search(self) -> None:
-        """Open the Ctrl+K command palette to jump to any of the 33 operations."""
+        """Open the Ctrl+K command palette across Dashboard, Editor Studio, and Arabic Plate OCR."""
         self._search_dialog.open_and_focus()
 
     def open_about_dialog(self) -> None:
@@ -662,7 +916,7 @@ class MainWindow(QMainWindow):
             "Ctrl + S       Export Processed Output\n"
             "Ctrl + Z / Y   Undo / Redo in Editor Studio\n"
             "Escape         Cancel Preview / Crop / Selection\n"
-            "V M C R F S A P / B   Editor Tools & Before/After"
+            "V M C R F S A N P / B   Editor Tools & Before/After"
         )
         sc_body.setObjectName("MonoValue")
         sc_layout.addWidget(sc_head)
@@ -719,45 +973,97 @@ class MainWindow(QMainWindow):
 # SEARCH TAG: PX:GUI:NAVIGATION
 # PURPOSE: Switch stacked pages and synchronize active sidebar highlights & breadcrumb.
 # ============================================================
-    def navigate_to(self, key: str) -> None:
-        """Switch the central workspace to ``key`` ('dashboard' or any tool_id)."""
-        if key not in self._pages:
-            raise KeyError(f"Unknown page key: {key}")
-
-        prev_key = self._active_key
-        if prev_key != key and prev_key in self._tool_pages:
-            self._tool_pages[prev_key].on_page_deactivated()
-
-        # STEP 1: Switch the QStackedWidget to the requested tool or dashboard page.
-        self._active_key = key
-        self.stack.setCurrentWidget(self._pages[key])
-
-        # STEP 2: Refresh sidebar QSS active property and ensure selected item is visible.
-        for btn_key, btn in self._nav_buttons.items():
-            is_active = btn_key == key
-            btn.setProperty("active", "true" if is_active else "false")
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
-        if key in self._nav_buttons:
-            self.sidebar_scroll_area.ensureWidgetVisible(self._nav_buttons[key])
-
-        # STEP 3: Update the header breadcrumb label, contextual Export button, and Auto Run lifecycle.
+    def _update_breadcrumb_for_key(self, key: str, *, editor_tool: str | None = None) -> None:
         if key == "dashboard":
             full_crumb = "Dashboard"
         elif key == "editor_studio":
-            full_crumb = "Editor Studio"
+            tkey = editor_tool if editor_tool is not None else self.editor_page._active_rail_tool
+            tool_label = self._EDITOR_TOOL_CRUMBS.get(tkey)
+            full_crumb = f"Editor Studio / {tool_label}" if tool_label else "Editor Studio"
         elif key in _APPLIED_AI_BY_KEY:
             full_crumb = _APPLIED_AI_BY_KEY[key].title
         else:
-            full_crumb = self._tool_pages[key].title
+            full_crumb = f"Dashboard / {self._tool_pages[key].title}"
         elided_crumb = QFontMetrics(self._breadcrumb_label.font()).elidedText(
             full_crumb, Qt.TextElideMode.ElideRight, 240
         )
         self._breadcrumb_label.setText(elided_crumb)
         self._breadcrumb_label.setToolTip(full_crumb)
 
-        if key in self._tool_pages:
-            self._tool_pages[key].on_page_activated()
+    def navigate_to(self, key: str) -> None:
+        """Switch the active workspace or tool cleanly while isolating state."""
+        editor_tool_target: str | None = None
+        editor_op_target: str | None = None
+        page_key = key
+
+        if key.startswith("editor:"):
+            editor_tool_target = key.split(":", 1)[1]
+            page_key = "editor_studio"
+        elif key.startswith("editor_op:"):
+            editor_op_target = key.split(":", 1)[1]
+            page_key = "editor_studio"
+
+        if page_key not in self._pages:
+            raise KeyError(f"Unknown page key: {key}")
+
+        prev_key = self._active_key
+        if prev_key != page_key and prev_key in self._tool_pages:
+            self._tool_pages[prev_key].on_page_deactivated()
+
+        # STEP 1: Determine target top-level workspace and switch QStackedWidget + contextual sidebar.
+        if page_key == "editor_studio":
+            workspace = "editor_studio"
+            ctx_index = 1
+        elif page_key in _APPLIED_AI_BY_KEY:
+            workspace = "plate_recognition"
+            ctx_index = 2
+        else:
+            workspace = "dashboard"
+            ctx_index = 0
+
+        self._active_key = page_key
+        self._active_workspace = workspace
+        self.stack.setCurrentWidget(self._pages[page_key])
+        self.sidebar_context_stack.setCurrentIndex(ctx_index)
+        self._sidebar_search_wrap.setVisible(
+            (not self._sidebar_collapsed) and (workspace != "plate_recognition")
+        )
+
+        # Ensure academic category containing target tool is expanded cleanly.
+        if page_key in self._tool_pages:
+            for ckey, tids in self._category_tool_ids.items():
+                if page_key in tids and not self._category_expanded.get(ckey, True):
+                    self.toggle_category(ckey)
+
+        # STEP 2: Refresh top-level Workspace Switcher & contextual sidebar active highlights.
+        for ws_key, btn in self._workspace_buttons.items():
+            is_ws_active = ws_key == workspace
+            btn.setProperty("active", "true" if is_ws_active else "false")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
+        for btn_key, btn in self._nav_buttons.items():
+            if btn_key in self._workspace_buttons:
+                continue
+            is_active = btn_key == page_key
+            btn.setProperty("active", "true" if is_active else "false")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+        if workspace == "dashboard" and page_key in self._nav_buttons:
+            self.sidebar_scroll_area.ensureWidgetVisible(self._nav_buttons[page_key])
+
+        if editor_op_target is not None:
+            self.editor_page.select_operation(editor_op_target, switch_tab=True)
+        elif editor_tool_target is not None:
+            self.editor_page.select_tool(editor_tool_target, switch_tab=True)
+        elif page_key == "editor_studio":
+            self.editor_page._sync_external_nav_highlight()
+
+        # STEP 3: Update header breadcrumb, contextual Export button, and Auto Run lifecycle.
+        self._update_breadcrumb_for_key(page_key)
+
+        if page_key in self._tool_pages:
+            self._tool_pages[page_key].on_page_activated()
         self._sync_header_actions()
         self._refresh_header_status_pill()
 

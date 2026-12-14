@@ -183,7 +183,34 @@ def build_stylesheet() -> str:
         font-weight: 600;
     }}
 
-    QListWidget#HistoryList {{
+    QFrame#WorkspaceSwitcher {{
+        background-color: {p['bg_sidebar']};
+        border-bottom: 1px solid {p['border_subtle']};
+    }}
+
+    QLabel#SelBadgeOk {{
+        background-color: #0E2920;
+        color: #6EE7B7;
+        border: 1px solid #1B5E46;
+        border-radius: 8px;
+        padding: 1px 6px;
+        font-family: {FONT_MONO};
+        font-size: 10px;
+        font-weight: 600;
+    }}
+
+    QLabel#SelBadgeFull {{
+        background-color: #271E10;
+        color: #FCD34D;
+        border: 1px solid #594318;
+        border-radius: 8px;
+        padding: 1px 6px;
+        font-family: {FONT_MONO};
+        font-size: 10px;
+        font-weight: 600;
+    }}
+
+    QListWidget#HistoryList, QListWidget#OpsList {{
         background-color: {p['bg_well']};
         border: 1px solid {p['border_subtle']};
         border-radius: 7px;
@@ -198,11 +225,18 @@ def build_stylesheet() -> str:
         font-size: 12px;
     }}
 
-    QListWidget#HistoryList::item:hover {{
+    QListWidget#OpsList::item {{
+        padding: 4px 8px;
+        border-radius: 5px;
+        color: {p['text_primary']};
+        font-size: 11.5px;
+    }}
+
+    QListWidget#HistoryList::item:hover, QListWidget#OpsList::item:hover {{
         background-color: {p['bg_elevated']};
     }}
 
-    QListWidget#HistoryList::item:selected {{
+    QListWidget#HistoryList::item:selected, QListWidget#OpsList::item:selected {{
         background-color: {p['accent_primary_soft']};
         border: 1px solid {p['accent_primary_border']};
         color: #F8FAFC;
@@ -596,6 +630,49 @@ def build_stylesheet() -> str:
         border: 1px solid {p['accent_primary_border']};
         border-left: 3px solid {p['accent_primary']};
         font-weight: 600;
+    }}
+
+    QPushButton[variant="workspace_nav"] {{
+        background-color: transparent;
+        color: {p['text_secondary']};
+        border: 1px solid transparent;
+        border-left: 3px solid transparent;
+        border-radius: 7px;
+        text-align: left;
+        padding: 7px 10px;
+        font-weight: 600;
+        font-size: 12.5px;
+    }}
+
+    QPushButton[variant="workspace_nav"]:hover {{
+        background-color: {p['bg_elevated']};
+        color: {p['text_primary']};
+    }}
+
+    QPushButton[variant="workspace_nav"][active="true"] {{
+        background-color: {p['accent_primary_soft']};
+        color: #F8FAFC;
+        border: 1px solid {p['accent_primary_border']};
+        border-left: 3px solid {p['accent_primary']};
+        font-weight: 700;
+    }}
+
+    QPushButton[variant="cat_header"] {{
+        background-color: transparent;
+        color: {p['text_muted']};
+        border: 1px solid transparent;
+        border-radius: 5px;
+        text-align: left;
+        padding: 7px 8px 3px 8px;
+        min-height: 16px;
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.9px;
+    }}
+
+    QPushButton[variant="cat_header"]:hover {{
+        color: {p['text_primary']};
+        background-color: {p['bg_surface']};
     }}
 
     QPushButton[variant="pill"] {{

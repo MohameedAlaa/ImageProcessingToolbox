@@ -69,7 +69,7 @@ class ToolSearchDialog(QDialog):
         self.search_input = QLineEdit()
         self.search_input.setObjectName("PaletteSearch")
         self.search_input.setPlaceholderText(
-            "Search operation name, category, or keyword (e.g., Sobel, Scaling, Gamma, Blur)..."
+            "Search Dashboard tools, Editor tools (Noise, Crop, Ops), or Arabic Plate OCR..."
         )
         self.search_input.textChanged.connect(self._apply_filter)
         self.search_input.installEventFilter(self)
