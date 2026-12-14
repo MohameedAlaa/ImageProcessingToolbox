@@ -32,6 +32,7 @@ if os.name != "nt" and not os.environ.get("DISPLAY"):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 REQUIRED_SEARCH_QUERIES: tuple[str, ...] = (
+    "Plate OCR",
     "Arabic Plate OCR",
     "Arabic Plate Recognition",
     "Plate Recognition",
@@ -88,7 +89,7 @@ def test_sidebar_applied_ai_registration_and_workspace_isolation(qt_app: QApplic
     btn = window._nav_buttons["plate_recognition"]
     assert btn is window._workspace_buttons["plate_recognition"]
     assert btn.isEnabled()
-    assert btn.text().strip() == "Arabic Plate OCR"
+    assert btn.text().strip() == "Plate OCR"
     assert not btn.isHidden()
 
     # Dashboard contextual sidebar must NOT contain academic APPLIED AI duplicates; OCR has its own context
@@ -110,7 +111,7 @@ def test_sidebar_applied_ai_registration_and_workspace_isolation(qt_app: QApplic
     assert window.active_workspace == "plate_recognition"
     assert window.sidebar_context_stack.currentIndex() == 2
     assert window.stack.currentWidget() is page
-    assert window._breadcrumb_label.text() == "Arabic Plate OCR"
+    assert window._breadcrumb_label.text() == "Plate OCR"
     assert btn.property("active") == "true"
 
     # Switching back to Dashboard restores academic sidebar filter and search
@@ -160,16 +161,16 @@ def test_quick_tool_search_aliases_keyboard_and_navigation(qt_app: QApplication)
     assert any(e.tool_id == "power_gamma" for e in dlg.filter_entries("gamma"))
     assert any(e.tool_id == "sobel_horizontal" for e in dlg.filter_entries("sobel"))
 
-    # All 7 required ANPR search queries match Arabic Plate OCR under Applied AI and navigate
+    # All required ANPR search queries match Plate OCR under Applied AI and navigate
     for query in REQUIRED_SEARCH_QUERIES:
         window.navigate_to("dashboard")
         matches = dlg.filter_entries(query)
         assert any(
             m.tool_id == "plate_recognition"
-            and m.title == "Arabic Plate OCR"
+            and m.title == "Plate OCR"
             and m.category == "Applied AI"
             for m in matches
-        ), f"Query {query!r} missing Arabic Plate OCR under Applied AI"
+        ), f"Query {query!r} missing Plate OCR under Applied AI"
 
         dlg.search_input.setText(query)
         qt_app.processEvents()
@@ -182,7 +183,7 @@ def test_quick_tool_search_aliases_keyboard_and_navigation(qt_app: QApplication)
         assert dlg.activate_current()
         assert window._active_key == "plate_recognition"
         assert window.stack.currentWidget() is window.plate_recognition_page
-        assert window._breadcrumb_label.text() == "Arabic Plate OCR"
+        assert window._breadcrumb_label.text() == "Plate OCR"
 
     # Keyboard Up/Down, Enter, and Escape handling in search dialog
     window.navigate_to("dashboard")

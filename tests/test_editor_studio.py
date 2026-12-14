@@ -651,7 +651,7 @@ def test_editor_exhaustive_controls_contextual_workflow_history_and_export(
     ed.tool_rail_buttons["ops"].click()
     assert len(search_editor_operations("sobel")) == 4
     ed.op_search_input.setText("clahe")
-    assert ed.op_combo.count() >= 1
+    assert ed.visible_ops_tool_ids() == ["histogram_equalization"]
     assert "match" in ed.op_match_label.text()
     ed.op_search_input.clear()
     ed.select_operation("ideal_low_pass_dft")

@@ -324,8 +324,6 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
         }
         results["rgb_gray_roundtrip"] = {"ok": rgb_gray_roundtrip_ok}
 
-        window.load_image_from_path(img_path)
-
         # Verify Editor Studio workspace isolation, 25-op adapter, selection, Undo/Redo, export, & transfer
         from editor.selection import SelectionState
         from operations.intensity import negative as _op_neg
@@ -527,25 +525,33 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
             models_ok and stable_seed_ok and resample_ok and apply_exact_ok and noise_undo_ok and noise_sel_alpha_ok
         )
 
-        # Redesigned PixelLab Ops (25): categories, multi-word search, formula box, scope gating, execution
+        # Redesigned PixelLab Ops (25): 9 Dashboard categories, multi-word search, formula box, scope gating, execution
+        from editor.operation_adapter import EDITOR_DASHBOARD_CATEGORIES
         ed_page.select_tool("ops")
         ed_page.op_search_input.setText("ideal dft")
         app.processEvents()
-        ops_search_ok = ed_page.op_combo.count() == 1 and ed_page.op_combo.currentData() == "ideal_low_pass_dft"
+        ops_search_ok = ed_page.visible_ops_tool_ids() == ["ideal_low_pass_dft"]
         ed_page.op_search_input.clear()
+        app.processEvents()
         ed_page.select_operation("rotation")
+        ops_detail_ok = ed_page.ops_view_stack.currentIndex() == 1
         ops_gate_ok = not ed_page.scope_sel_radio.isEnabled()
         ed_page.btn_toggle_op_details.setChecked(True)
         ops_formula_ok = not ed_page.op_details_box.isHidden()
         ed_page.btn_toggle_op_details.setChecked(False)
+        ed_page.btn_back_to_ops.click()
+        app.processEvents()
+        ops_back_ok = ed_page.ops_view_stack.currentIndex() == 0
         ed_page.select_operation("negative")
         ops_run_ok = ed_page.preview_selected_operation() and ed_page.apply_preview()
         ops_redesign_verified = bool(
             len(EDITOR_OPERATIONS) == 25
-            and ed_page.op_category_combo.count() == 8
+            and len(EDITOR_DASHBOARD_CATEGORIES) == 9
             and ops_search_ok
+            and ops_detail_ok
             and ops_gate_ok
             and ops_formula_ok
+            and ops_back_ok
             and ops_run_ok
         )
 
@@ -561,6 +567,30 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
             and ed_hist_ok
             and ed_export_ok
             and ed_roundtrip_ok
+        )
+        # UI/UX hardening checks: collapsed sidebar rail hygiene + QSS chevron SVG icons
+        from ui.styles.theme import _ensure_arrow_icon_urls
+
+        arrow_paths = _ensure_arrow_icon_urls()
+        qss_arrows_verified = bool(
+            arrow_paths is not None
+            and len(arrow_paths) == 4
+            and all(Path(p_str).is_file() and Path(p_str).stat().st_size > 0 for p_str in arrow_paths)
+        )
+        window.navigate_to("plate_recognition")
+        window.set_sidebar_collapsed(True)
+        app.processEvents()
+        collapsed_sidebar_verified = bool(
+            window.sidebar_frame.width() == window.COLLAPSED_SIDEBAR_WIDTH
+            and window._ocr_info_card.isHidden()
+            and window._workspace_buttons["plate_recognition"].text() == ""
+            and window._workspace_buttons["plate_recognition"].property("collapsed") == "true"
+        )
+        window.set_sidebar_collapsed(False)
+        app.processEvents()
+        rsa = window.plate_recognition_page.right_inspector_scroll
+        plate_right_scroll_verified = bool(
+            rsa.widget() is not None and rsa.widget().width() <= rsa.viewport().width()
         )
         window.load_image_from_path(img_path)
 
@@ -633,13 +663,14 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
                 applied_hdr is not None
                 and applied_hdr.text() == "APPLIED AI"
                 and plate_btn is not None
-                and plate_btn.text().strip() == "Arabic Plate OCR"
+                and plate_btn.text().strip() == "Plate OCR"
                 and window._active_key == "plate_recognition"
-                and window._breadcrumb_label.text() == "Arabic Plate OCR"
+                and window._breadcrumb_label.text() == "Plate OCR"
             )
 
             # Verify Quick Tool Search aliases (Arabic + Bilingual English) open PlateRecognitionPage
             alias_queries = (
+                "Plate OCR",
                 "Arabic Plate OCR",
                 "Arabic Plate Recognition",
                 "Bilingual Plate OCR",
@@ -656,7 +687,7 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
                 matches = window._search_dialog.filter_entries(q)
                 if not any(
                     m.tool_id == "plate_recognition"
-                    and m.title == "Arabic Plate OCR"
+                    and m.title == "Plate OCR"
                     and m.category == "Applied AI"
                     for m in matches
                 ):
@@ -839,6 +870,9 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
             "editor_redesign_verified": editor_redesign_verified,
             "noise_verified": noise_verified,
             "ops_redesign_verified": ops_redesign_verified,
+            "collapsed_sidebar_verified": collapsed_sidebar_verified,
+            "qss_arrows_verified": qss_arrows_verified,
+            "plate_right_scroll_verified": plate_right_scroll_verified,
             "onnx_integrity_verified": onnx_integrity_verified,
             "editor_studio_verified": editor_studio_verified,
             "plate_recognition_verified": plate_recognition_verified,

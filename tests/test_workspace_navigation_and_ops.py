@@ -16,7 +16,12 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
-from editor import EDITOR_OPERATIONS, list_operations_by_category, search_editor_operations
+from editor import (
+    EDITOR_DASHBOARD_CATEGORIES,
+    EDITOR_OPERATIONS,
+    list_operations_by_category,
+    search_editor_operations,
+)
 from ui.main_window import MainWindow
 from ui.pages.dashboard_page import CATEGORIES
 from ui.styles.theme import build_stylesheet
@@ -99,7 +104,7 @@ def test_three_workspace_switcher_contextual_sidebars_and_state_isolation(
     qt_app.processEvents()
     assert window.active_workspace == "plate_recognition"
     assert window.sidebar_context_stack.currentIndex() == 2
-    assert window._breadcrumb_label.text() == "Arabic Plate OCR"
+    assert window._breadcrumb_label.text() == "Plate OCR"
     assert not window.plate_recognition_page.has_image()
 
     window._workspace_buttons["dashboard"].click()
@@ -166,30 +171,38 @@ def test_inspector_routing_global_search_and_ops_redesign(qt_app: QApplication) 
     assert ed._active_rail_tool == "noise"
     assert ed.tool_props_stack.currentIndex() == 6
 
-    # 3. Redesigned PixelLab Ops: 7 categories + All Categories (25), multi-word search, formula details
+    # 3. Redesigned PixelLab Ops: 9 Dashboard categories (25 ops total), multi-word search, Detail View, Back nav
     ed.select_tool("ops")
     grouped = list_operations_by_category()
     assert len(grouped) == 7
     assert sum(len(v) for v in grouped.values()) == 25
-    assert ed.op_category_combo.count() == 8  # ALL + 7 categories
+    assert len(EDITOR_DASHBOARD_CATEGORIES) == 9
+    assert [len(g.tool_ids) for g in EDITOR_DASHBOARD_CATEGORIES] == [3, 5, 2, 5, 4, 5, 1, 0, 0]
+    assert ed.ops_view_stack.currentIndex() == 0
 
     assert len(search_editor_operations("sobel edge")) >= 3
     assert len(search_editor_operations("ideal dft")) == 1
 
     ed.op_search_input.setText("ideal dft")
     qt_app.processEvents()
-    assert ed.op_combo.count() == 1
-    assert ed.op_list.count() == 1
-    assert ed.op_combo.currentData() == "ideal_low_pass_dft"
-    assert "Ideal Low-Pass Filter (DFT)" in ed.op_selected_title.text()
-
-    ed.op_search_input.clear()
+    assert ed.visible_ops_tool_ids() == ["ideal_low_pass_dft"]
+    ed._ops_item_buttons["ideal_low_pass_dft"].click()
     qt_app.processEvents()
-    assert ed.op_list.count() == 25
+    assert ed.ops_view_stack.currentIndex() == 1
+    assert "Ideal Low-Pass Filter (DFT)" in ed.op_selected_title.text()
 
     ed.btn_toggle_op_details.click()
     assert not ed.op_details_box.isHidden()
     ed.btn_toggle_op_details.click()
+
+    ed.btn_back_to_ops.click()
+    qt_app.processEvents()
+    assert ed.ops_view_stack.currentIndex() == 0
+    assert ed.op_search_input.text() == "ideal dft"
+
+    ed.op_search_input.clear()
+    qt_app.processEvents()
+    assert len(ed.visible_ops_tool_ids()) == 25
 
     # 4. Zero overflow across ALL 4 resolutions with Noise & expanded Ops Formula details
     for w, h in ((1180, 740), (1366, 768), (1600, 900), (1920, 1080)):
@@ -203,12 +216,19 @@ def test_inspector_routing_global_search_and_ops_redesign(qt_app: QApplication) 
             assert sa.widget().width() <= sa.viewport().width(), (  # type: ignore[union-attr]
                 f"Noise {nt} overflowed at {w}x{h}"
             )
+        ed.select_tool("ops")
+        ed.show_operations_catalog()
+        qt_app.processEvents()
+        sa_cat = ed.inspector_tabs.currentWidget()
+        assert sa_cat.widget().width() <= sa_cat.viewport().width(), (  # type: ignore[union-attr]
+            f"Ops Catalog overflowed at {w}x{h}"
+        )
         ed.select_operation("histogram_equalization")
         ed.btn_toggle_op_details.setChecked(True)
         qt_app.processEvents()
         sa_ops = ed.inspector_tabs.currentWidget()
         assert sa_ops.widget().width() <= sa_ops.viewport().width(), (  # type: ignore[union-attr]
-            f"Ops panel overflowed at {w}x{h}"
+            f"Ops Detail panel overflowed at {w}x{h}"
         )
         assert ed.btn_toggle_inspector.geometry().right() <= ed.width(), (
             f"Editor toolbar overflowed at {w}x{h}"
