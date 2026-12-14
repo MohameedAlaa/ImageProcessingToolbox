@@ -75,6 +75,7 @@ class EditorOperationSpec:
     summary: str = ""
     details: str = ""
     keywords: str = ""
+    consolidated_into: str | None = None
 
     @property
     def capability(self) -> ToolCapability:
@@ -365,8 +366,9 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
             ),
         ),
         summary="Mirror the image vertically (code 0), horizontally (code 1), or across both axes (code -1).",
-        details="Executes cv2.flip directly on all channels without modifying source pixels.",
+        details="Executes cv2.flip directly on all channels without modifying source pixels. Consolidated into Geometry Flip in the Editor sidebar.",
         keywords="mirror flip vertical horizontal both axes",
+        consolidated_into="flip",
     ),
     "scaling": EditorOperationSpec(
         tool_id="scaling",
@@ -786,20 +788,37 @@ def list_operations_by_category() -> dict[str, list[EditorOperationSpec]]:
 
 def list_operations_by_dashboard_category(
     query: str = "",
+    *,
+    include_consolidated: bool = False,
 ) -> list[tuple[EditorCategoryGroupSpec, list[EditorOperationSpec]]]:
-    """Return all 9 Dashboard categories in canonical order paired with matching Editor ops."""
+    """Return all 9 Dashboard categories in canonical order paired with matching Editor ops.
+
+    By default (``include_consolidated=False``), operations consolidated into an existing
+    primary Editor tool (such as ``flipping`` -> Geometry ``Flip``) are omitted from the
+    visible sidebar catalog while keeping ``EDITOR_OPERATIONS`` (25) and direct execution intact.
+    """
     q = query.strip()
     if not q:
-        return [
-            (group, [EDITOR_OPERATIONS[tid] for tid in group.tool_ids])
-            for group in EDITOR_DASHBOARD_CATEGORIES
-        ]
+        results: list[tuple[EditorCategoryGroupSpec, list[EditorOperationSpec]]] = []
+        for group in EDITOR_DASHBOARD_CATEGORIES:
+            ops = [
+                EDITOR_OPERATIONS[tid]
+                for tid in group.tool_ids
+                if include_consolidated or EDITOR_OPERATIONS[tid].consolidated_into is None
+            ]
+            results.append((group, ops))
+        return results
 
-    matched_specs = search_editor_operations(q)
+    matched_specs = search_editor_operations(q, include_consolidated=include_consolidated)
     matched_by_id = {spec.tool_id: spec for spec in matched_specs}
-    results: list[tuple[EditorCategoryGroupSpec, list[EditorOperationSpec]]] = []
+    results = []
     for group in EDITOR_DASHBOARD_CATEGORIES:
-        ops = [EDITOR_OPERATIONS[tid] for tid in group.tool_ids if tid in matched_by_id]
+        ops = [
+            EDITOR_OPERATIONS[tid]
+            for tid in group.tool_ids
+            if tid in matched_by_id
+            and (include_consolidated or EDITOR_OPERATIONS[tid].consolidated_into is None)
+        ]
         results.append((group, ops))
     return results
 
@@ -807,8 +826,10 @@ def list_operations_by_dashboard_category(
 def search_editor_operations(
     query: str,
     category: str | None = None,
+    *,
+    include_consolidated: bool = False,
 ) -> list[EditorOperationSpec]:
-    """Filter the 25 existing Editor operations by phrase, multi-word tokens, and aliases."""
+    """Filter Editor operations by phrase, multi-word tokens, and aliases."""
     q = query.strip().lower()
     tokens = [tok for tok in q.split() if tok]
     scored: list[tuple[int, int, EditorOperationSpec]] = []
@@ -818,6 +839,8 @@ def search_editor_operations(
             continue
         for spec in EDITOR_OPERATIONS.values():
             if spec.category != cat:
+                continue
+            if not include_consolidated and spec.consolidated_into is not None:
                 continue
             if not q:
                 scored.append((0, order_idx, spec))

@@ -17,7 +17,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
-from editor import EDITOR_DASHBOARD_CATEGORIES, EDITOR_OPERATIONS
+from editor import EDITOR_DASHBOARD_CATEGORIES, EDITOR_OPERATIONS, list_operations_by_dashboard_category
 from ui.main_window import MainWindow
 from ui.pages.dashboard_page import CATEGORIES
 from ui.styles.theme import build_stylesheet
@@ -79,6 +79,10 @@ def test_plate_ocr_renaming_and_collapsed_sidebar_hygiene(qt_app: QApplication) 
             assert btn.property("collapsed") == "true"
             assert bool(btn.toolTip())
             assert not btn.isHidden()
+        if key == "editor_studio":
+            assert all(hdr.isHidden() for hdr in window._editor_cat_headers.values())
+            assert all(lbl.isHidden() for lbl in window._editor_cat_empty_labels.values())
+            assert all(b.text() == "" and bool(b.toolTip()) for b in window._editor_op_buttons.values())
         window.set_sidebar_collapsed(False)
         qt_app.processEvents()
         if key == "plate_recognition":
@@ -110,53 +114,66 @@ def test_editor_ops_9_category_accordion_state_and_isolation(qt_app: QApplicatio
     window.image_state.set_image(tb_src, "toolbox_ref.png")
     ed.load_image_array(ed_src, "editor_ref.png")
     window.navigate_to("editor_studio")
-    ed.select_tool("ops")
     qt_app.processEvents()
 
-    # Default accordion view (index 0): 7 active categories open, 2 zero-op categories collapsed
-    assert ed.ops_view_stack.currentIndex() == 0
+    # Exact LEFT sidebar 9 categories matching Dashboard order; 24 distinct Classic ops (flipping consolidated into Flip)
+    visible_grouped = list_operations_by_dashboard_category(include_consolidated=False)
+    assert [len(ops) for _, ops in visible_grouped] == [3, 4, 2, 5, 4, 5, 1, 0, 0]
+    assert len(window._editor_op_buttons) == 24
+    assert "ops" not in window._editor_nav_buttons
+    assert not hasattr(ed, "ops_view_stack")
+    assert ed.inspector_tabs.count() == 3
+
     for grp in EDITOR_DASHBOARD_CATEGORIES:
-        assert ed.is_ops_category_expanded(grp.key) == (len(grp.tool_ids) > 0)
+        assert window.is_editor_category_expanded(grp.key) == (len(window._editor_cat_tool_ids[grp.key]) > 0)
 
-    # Toggling 0-op category displays restrained Dashboard workspace note
-    ed.toggle_ops_category("morphology")
+    # Every Classic Processing category header & operation button must fit inside sidebar without right-edge clipping
+    sb_inner_w = window._editor_nav_scroll.viewport().width() - 16
+    for ckey, hdr_btn in window._editor_cat_headers.items():
+        assert hdr_btn.sizeHint().width() <= sb_inner_w, (
+            f"Editor category header '{ckey}' clips horizontally: {hdr_btn.sizeHint().width()} > {sb_inner_w}"
+        )
+    for tid, op_btn in window._editor_op_buttons.items():
+        assert op_btn.sizeHint().width() <= sb_inner_w, (
+            f"Editor op button '{tid}' clips horizontally: {op_btn.sizeHint().width()} > {sb_inner_w}"
+        )
+
+    # Toggling 0-op category displays restrained Dashboard workspace note in LEFT sidebar
+    window.toggle_editor_category("morphology")
     qt_app.processEvents()
-    assert ed.is_ops_category_expanded("morphology")
-    assert "Dashboard workspace" in ed._ops_cat_empty_labels["morphology"].text()
-    ed.toggle_ops_category("morphology")
+    assert window.is_editor_category_expanded("morphology")
+    assert not window._editor_cat_empty_labels["morphology"].isHidden()
+    assert "Dashboard workspace" in window._editor_cat_empty_labels["morphology"].text()
+    window.toggle_editor_category("morphology")
 
     # Collapse Basics before search, verify search auto-expands & preserves pre-search state
-    ed.toggle_ops_category("basics")
-    assert not ed.is_ops_category_expanded("basics")
-    ed.op_search_input.setText("grayscale conversion")
+    window.toggle_editor_category("basics")
+    assert not window.is_editor_category_expanded("basics")
+    window.sidebar_search_input.setText("grayscale conversion")
     qt_app.processEvents()
-    assert ed.visible_ops_tool_ids() == ["grayscale_conversion"]
-    assert ed.is_ops_category_expanded("basics")
+    assert [tid for tid, b in window._editor_op_buttons.items() if not b.isHidden()] == ["grayscale_conversion"]
+    assert window.is_editor_category_expanded("basics")
 
-    # Clicking an operation opens Detail View WITHOUT mutating EditorDocument
+    # Clicking an operation in LEFT sidebar opens Tool Inspector (stack 7) WITHOUT mutating EditorDocument
     rev_before = ed.document.revision
-    ed._ops_item_buttons["grayscale_conversion"].click()
+    window._editor_op_buttons["grayscale_conversion"].click()
     qt_app.processEvents()
-    assert ed.ops_view_stack.currentIndex() == 1
+    assert ed.inspector_tabs.currentIndex() == 0
+    assert ed.tool_props_stack.currentIndex() == 7
     assert ed.document.revision == rev_before
     assert not ed.document.has_preview()
     assert ed.op_detail_category_label.text() == "Image Basics"
-
-    # Returning via <- Back to Operations preserves search text and returns cleanly
-    ed.btn_back_to_ops.click()
-    qt_app.processEvents()
-    assert ed.ops_view_stack.currentIndex() == 0
-    assert ed.op_search_input.text() == "grayscale conversion"
+    assert window._breadcrumb_label.toolTip() == "Editor Studio / Grayscale Conversion"
 
     # Clearing search restores pre-search collapsed state for Basics
-    ed.op_search_input.clear()
+    window.sidebar_search_input.clear()
     qt_app.processEvents()
-    assert not ed.is_ops_category_expanded("basics")
-    assert len(ed.visible_ops_tool_ids()) == 25 - 3
+    assert not window.is_editor_category_expanded("basics")
+    assert sum(1 for b in window._editor_op_buttons.values() if not b.isHidden()) == 24 - 3
 
     # Re-expand Basics, select Negative, Preview -> Cancel -> Apply -> Undo -> Redo
-    ed.toggle_ops_category("basics")
-    ed._ops_item_buttons["negative"].click()
+    window.toggle_editor_category("basics")
+    window._editor_op_buttons["negative"].click()
     qt_app.processEvents()
     ed.btn_op_preview.click()
     assert ed.document.has_preview()
@@ -169,13 +186,20 @@ def test_editor_ops_9_category_accordion_state_and_isolation(qt_app: QApplicatio
     assert np.array_equal(ed.document.get_working_image(), ed_src)
     assert ed.redo() is True
 
-    # No-match empty state card shows and clears cleanly
-    ed.op_search_input.setText("nonexistent_xyz_token")
+    # Consolidated Flipping routes to canonical Flip tool (with Horizontal, Vertical, and Both Axes 180°)
+    ed.select_operation("flipping")
     qt_app.processEvents()
-    assert not ed.ops_empty_search_card.isHidden()
-    ed.btn_ops_clear_search.click()
+    assert ed.tool_props_stack.currentIndex() == 3
+    ed.btn_flip_both.click()
+    assert ed.document.current_label == "Flip Both Axes"
+
+    # No-match empty state card shows and clears cleanly in LEFT sidebar
+    window.sidebar_search_input.setText("nonexistent_xyz_token")
     qt_app.processEvents()
-    assert ed.ops_empty_search_card.isHidden()
+    assert not window._editor_empty_search_card.isHidden()
+    window.btn_editor_clear_search.click()
+    qt_app.processEvents()
+    assert window._editor_empty_search_card.isHidden()
 
     window.close()
 

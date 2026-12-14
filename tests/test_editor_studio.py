@@ -29,6 +29,7 @@ from editor import (
     build_selection_mask,
     crop_image,
     execute_editor_operation,
+    flip_both,
     flip_horizontal,
     flip_vertical,
     resize_image,
@@ -225,6 +226,7 @@ def test_editor_transforms_crop_adjustments_and_canvas_coordinate_mapping(
     assert np.array_equal(rotate_180(rotate_180(bgr)), bgr)
     assert np.array_equal(flip_horizontal(bgr), flipping.apply(bgr, flipping.FLIP_Y))
     assert np.array_equal(flip_vertical(bgr), flipping.apply(bgr, flipping.FLIP_X))
+    assert np.array_equal(flip_both(bgr), flipping.apply(bgr, flipping.FLIP_BOTH))
 
     rot_free = rotate_free(bgra, angle_deg=30.0, expand=True)
     assert rot_free.shape[2] == 4 and rot_free.shape[0] > 80
@@ -456,19 +458,20 @@ def test_editor_studio_responsive_layouts_all_4_resolutions(qt_app: QApplication
         assert ed.btn_export.geometry().right() <= ed.width(), (
             f"Editor toolbar overflow at {w}x{h}: {ed.btn_export.geometry().right()} > {ed.width()}"
         )
-        # All 4 Right Inspector tabs (Tool, Adjust, Ops, History) must not clip or scroll
+        # All 3 Right Inspector tabs (Tool, Adjust, History) must not clip or scroll
         tab_bar = ed.inspector_tabs.tabBar()
-        assert tab_bar.tabRect(3).right() <= ed.inspector_tabs.width(), (
-            f"Editor Inspector tab clipped at {w}x{h}: {tab_bar.tabRect(3).right()} > {ed.inspector_tabs.width()}"
+        assert ed.inspector_tabs.count() == 3
+        assert tab_bar.tabRect(2).right() <= ed.inspector_tabs.width(), (
+            f"Editor Inspector tab clipped at {w}x{h}: {tab_bar.tabRect(2).right()} > {ed.inspector_tabs.width()}"
         )
-        for key in ("pan", "crop", "rotate", "flip", "resize", "select", "adjust", "ops"):
+        for key in ("pan", "crop", "rotate", "flip", "resize", "select", "noise", "adjust", "ops"):
             ed._on_left_tool_selected(key)
             qt_app.processEvents()
             sa = ed.inspector_tabs.currentWidget()
             assert sa.widget().width() <= sa.viewport().width(), (  # type: ignore[union-attr]
                 f"Editor contextual panel '{key}' horizontal overflow at {w}x{h}"
             )
-        for tab_idx in (0, 1, 2, 3):
+        for tab_idx in (0, 1, 2):
             sa = ed.inspector_tabs.widget(tab_idx)
             assert sa.widget().width() <= sa.viewport().width(), (  # type: ignore[union-attr]
                 f"Editor tab {tab_idx} horizontal overflow at {w}x{h}"
@@ -523,13 +526,14 @@ def test_editor_exhaustive_controls_contextual_workflow_history_and_export(
     assert ed.canvas._empty_overlay.isVisible() is False
 
     # 2. Left Tool Rail switches contextual Inspector pages without discarding selection
-    for key in ("crop", "rotate", "flip", "resize", "select", "pan"):
+    for key in ("crop", "rotate", "flip", "resize", "select", "pan", "noise"):
         ed.tool_rail_buttons[key].click()
         assert ed.inspector_tabs.currentIndex() == 0
     ed.tool_rail_buttons["adjust"].click()
     assert ed.inspector_tabs.currentIndex() == 1
-    ed.tool_rail_buttons["ops"].click()
-    assert ed.inspector_tabs.currentIndex() == 2
+    ed.op_nav_buttons["traditional_filter"].click()
+    assert ed.inspector_tabs.currentIndex() == 0
+    assert ed.tool_props_stack.currentIndex() == 7
 
     # 3. Canvas Mouse Selection + Move + Resize + Invert + Feather + Clear + Persistence across tools
     ed.tool_rail_buttons["select"].click()
@@ -559,7 +563,8 @@ def test_editor_exhaustive_controls_contextual_workflow_history_and_export(
     assert ed.document.selection.is_active is True
     ed.tool_rail_buttons["select"].click()
     ed.btn_use_sel_ops.click()
-    assert ed.inspector_tabs.currentIndex() == 2
+    assert ed.inspector_tabs.currentIndex() == 0
+    assert ed.tool_props_stack.currentIndex() == 7
     assert ed.scope_sel_radio.isChecked() is True
     ed.btn_clear_sel.click()
     assert ed.document.selection.is_active is False
@@ -647,14 +652,17 @@ def test_editor_exhaustive_controls_contextual_workflow_history_and_export(
     ed.btn_apply_adjust.click()
     assert ed.document.history_count == 7
 
-    # 7. PixelLab Ops Search, Details Toggle, Parameters Reset, Preview, Apply, Cancel
-    ed.tool_rail_buttons["ops"].click()
+    # 7. Left-Sidebar Classic Processing Selection, Details Toggle, Parameters Reset, Preview, Apply, Cancel
     assert len(search_editor_operations("sobel")) == 4
-    ed.op_search_input.setText("clahe")
-    assert ed.visible_ops_tool_ids() == ["histogram_equalization"]
-    assert "match" in ed.op_match_label.text()
-    ed.op_search_input.clear()
-    ed.select_operation("ideal_low_pass_dft")
+    window.sidebar_search_input.setText("clahe")
+    qt_app.processEvents()
+    assert [tid for tid, b in window._editor_op_buttons.items() if not b.isHidden()] == ["histogram_equalization"]
+    window.sidebar_search_input.clear()
+    qt_app.processEvents()
+    window._editor_op_buttons["ideal_low_pass_dft"].click()
+    qt_app.processEvents()
+    assert ed.inspector_tabs.currentIndex() == 0
+    assert ed.tool_props_stack.currentIndex() == 7
     ed.btn_toggle_op_details.click()
     assert ed.op_details_label.isVisible() is True
     ed._param_widgets["cutoff_radius"][1][0].setValue(18)
@@ -668,7 +676,7 @@ def test_editor_exhaustive_controls_contextual_workflow_history_and_export(
     assert ed.document.history_count == 8
 
     # 8. History Panel list, direct click jump, Undo/Redo, Before/After & Escape priority
-    ed.inspector_tabs.setCurrentIndex(3)
+    ed.inspector_tabs.setCurrentIndex(2)
     assert ed.history_list.count() == ed.document.history_count
     assert ed.jump_to_history(1) is True
     assert ed.document.history_index == 1 and ed.document.can_redo() is True

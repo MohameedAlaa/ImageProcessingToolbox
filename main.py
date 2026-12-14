@@ -440,7 +440,7 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
         app.processEvents()
         insp_collapse_ok = insp_collapse_ok and (not ed_page.inspector_panel.isHidden())
 
-        routing_ok = True
+        routing_ok = ed_page.inspector_tabs.count() == 3
         for tkey, exp_tab, exp_stack in (
             ("pan", 0, 0),
             ("crop", 0, 1),
@@ -456,10 +456,8 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
                 break
         ed_page.select_tool("adjust")
         routing_ok = routing_ok and ed_page.inspector_tabs.currentIndex() == 1
-        ed_page.select_tool("ops")
-        routing_ok = routing_ok and ed_page.inspector_tabs.currentIndex() == 2
         ed_page.select_tool("history")
-        routing_ok = routing_ok and ed_page.inspector_tabs.currentIndex() == 3
+        routing_ok = routing_ok and ed_page.inspector_tabs.currentIndex() == 2
         editor_redesign_verified = bool(ws_nav_ok and insp_collapse_ok and routing_ok)
 
         # Noise Tool: 4 models, stable preview seed, New Random Sample, Apply == preview, Undo/Redo, Selection + Alpha
@@ -525,34 +523,81 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
             models_ok and stable_seed_ok and resample_ok and apply_exact_ok and noise_undo_ok and noise_sel_alpha_ok
         )
 
-        # Redesigned PixelLab Ops (25): 9 Dashboard categories, multi-word search, formula box, scope gating, execution
-        from editor.operation_adapter import EDITOR_DASHBOARD_CATEGORIES
-        ed_page.select_tool("ops")
-        ed_page.op_search_input.setText("ideal dft")
+        # Unified LEFT Sidebar Classic Processing (9 Dashboard categories, consolidated Flipping, Tool Inspector)
+        from editor.operation_adapter import (
+            EDITOR_DASHBOARD_CATEGORIES,
+            list_operations_by_dashboard_category,
+        )
+        from ui.pages.dashboard_page import CATEGORIES
+
+        sidebar_grouped = list_operations_by_dashboard_category(include_consolidated=False)
+        editor_sidebar_categories_verified = bool(
+            tuple(window._editor_cat_headers.keys()) == tuple(c.key for c in CATEGORIES)
+            and tuple(g.title for g, _ in sidebar_grouped) == tuple(c.title for c in CATEGORIES)
+            and [len(ops) for _, ops in sidebar_grouped] == [3, 4, 2, 5, 4, 5, 1, 0, 0]
+            and len(window._editor_op_buttons) == 24
+            and not window.is_editor_category_expanded("morphology")
+            and not window.is_editor_category_expanded("segmentation")
+        )
+        editor_duplicate_navigation_removed = bool(
+            "ops" not in window._editor_nav_buttons
+            and "flipping" not in window._editor_op_buttons
+            and ed_page.inspector_tabs.count() == 3
+            and not hasattr(ed_page, "ops_view_stack")
+            and hasattr(ed_page, "btn_flip_both")
+        )
+        editor_ops_mapping_verified = bool(
+            len(EDITOR_OPERATIONS) == 25
+            and len(EDITOR_DASHBOARD_CATEGORIES) == 9
+            and [len(g.tool_ids) for g in EDITOR_DASHBOARD_CATEGORIES] == [3, 5, 2, 5, 4, 5, 1, 0, 0]
+            and EDITOR_OPERATIONS["flipping"].consolidated_into == "flip"
+        )
+
+        window.navigate_to("editor_studio")
+        window.sidebar_search_input.setText("ideal dft")
         app.processEvents()
-        ops_search_ok = ed_page.visible_ops_tool_ids() == ["ideal_low_pass_dft"]
-        ed_page.op_search_input.clear()
+        ops_search_ok = [
+            tid for tid, btn in window._editor_op_buttons.items() if not btn.isHidden()
+        ] == ["ideal_low_pass_dft"]
+        window.sidebar_search_input.clear()
         app.processEvents()
-        ed_page.select_operation("rotation")
-        ops_detail_ok = ed_page.ops_view_stack.currentIndex() == 1
+
+        window._editor_op_buttons["rotation"].click()
+        app.processEvents()
+        ops_detail_ok = bool(
+            ed_page.inspector_tabs.currentIndex() == 0
+            and ed_page.tool_props_stack.currentIndex() == 7
+            and ed_page.current_operation_id == "rotation"
+        )
         ops_gate_ok = not ed_page.scope_sel_radio.isEnabled()
         ed_page.btn_toggle_op_details.setChecked(True)
         ops_formula_ok = not ed_page.op_details_box.isHidden()
         ed_page.btn_toggle_op_details.setChecked(False)
-        ed_page.btn_back_to_ops.click()
+
+        window._editor_op_buttons["negative"].click()
         app.processEvents()
-        ops_back_ok = ed_page.ops_view_stack.currentIndex() == 0
-        ed_page.select_operation("negative")
-        ops_run_ok = ed_page.preview_selected_operation() and ed_page.apply_preview()
-        ops_redesign_verified = bool(
-            len(EDITOR_OPERATIONS) == 25
-            and len(EDITOR_DASHBOARD_CATEGORIES) == 9
-            and ops_search_ok
-            and ops_detail_ok
-            and ops_gate_ok
-            and ops_formula_ok
-            and ops_back_ok
-            and ops_run_ok
+        ops_run_ok = (
+            ed_page.current_operation_id == "negative"
+            and ed_page.preview_selected_operation()
+            and ed_page.apply_preview()
+        )
+        # Verify consolidated flipping ID routes cleanly to Geometry Flip tool (stack 3)
+        ed_page.select_operation("flipping")
+        flip_route_ok = ed_page.tool_props_stack.currentIndex() == 3
+        ed_page.btn_flip_both.click()
+        flip_both_ok = ed_page.document.current_label == "Flip Both Axes"
+
+        editor_tool_inspector_verified = bool(
+            ops_detail_ok and ops_gate_ok and ops_formula_ok and ops_run_ok and flip_route_ok and flip_both_ok
+        )
+        editor_ops_navigation_verified = bool(
+            editor_sidebar_categories_verified and ops_search_ok and editor_tool_inspector_verified
+        )
+        ops_redesign_verified = bool(editor_ops_navigation_verified and editor_ops_mapping_verified)
+        workspace_isolation_verified = bool(
+            ed_isolated
+            and np.array_equal(window.image_state.get_image(), tb_after_send)
+            and ed_page.document.has_image()
         )
 
         editor_studio_verified = bool(
@@ -850,8 +895,6 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
             window.grab().save(screenshot_out)
             screenshot_saved = screenshot_out
 
-        from ui.pages.dashboard_page import CATEGORIES
-
         payload = {
             "frozen": bool(getattr(sys, "frozen", False)),
             "executable": sys.executable,
@@ -868,6 +911,12 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
             "editor_screenshot_path": editor_shot_saved,
             "workspace_navigation_verified": ws_nav_ok,
             "editor_redesign_verified": editor_redesign_verified,
+            "editor_sidebar_categories_verified": editor_sidebar_categories_verified,
+            "editor_ops_navigation_verified": editor_ops_navigation_verified,
+            "editor_ops_mapping_verified": editor_ops_mapping_verified,
+            "editor_duplicate_navigation_removed": editor_duplicate_navigation_removed,
+            "editor_tool_inspector_verified": editor_tool_inspector_verified,
+            "workspace_isolation_verified": workspace_isolation_verified,
             "noise_verified": noise_verified,
             "ops_redesign_verified": ops_redesign_verified,
             "collapsed_sidebar_verified": collapsed_sidebar_verified,

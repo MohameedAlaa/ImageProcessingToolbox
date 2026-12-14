@@ -81,10 +81,13 @@ def test_three_workspace_switcher_contextual_sidebars_and_state_isolation(
         "resize",
         "adjust",
         "noise",
-        "ops",
     }
+    assert "ops" not in window._editor_nav_buttons
     assert window.editor_page.tool_rail_buttons == window._editor_nav_buttons
-    # Contextual filter finds Noise by Gaussian keyword & Ops by DFT keyword
+    assert len(window._editor_op_buttons) == 24
+    assert "flipping" not in window._editor_op_buttons
+    assert window.editor_page.op_nav_buttons == window._editor_op_buttons
+    # Contextual filter finds Noise by Gaussian keyword & Classic op by DFT keyword
     window.sidebar_search_input.setText("gaussian")
     qt_app.processEvents()
     assert not window._editor_nav_buttons["noise"].isHidden()
@@ -131,7 +134,8 @@ def test_inspector_routing_global_search_and_ops_redesign(qt_app: QApplication) 
     img[20:60, 30:90] = (40, 170, 220)
     ed.load_image_array(img, "ops_routing.png")
 
-    # 1. Explicit tool-to-Inspector routing contract
+    # 1. Explicit tool-to-Inspector routing contract (3 tabs: Tool, Adjust, History)
+    assert ed.inspector_tabs.count() == 3
     for tkey, expected_stack in (
         ("pan", 0),
         ("crop", 1),
@@ -146,10 +150,8 @@ def test_inspector_routing_global_search_and_ops_redesign(qt_app: QApplication) 
         assert ed.tool_props_stack.currentIndex() == expected_stack
     ed.select_tool("adjust")
     assert ed.inspector_tabs.currentIndex() == 1
-    ed.select_tool("ops")
-    assert ed.inspector_tabs.currentIndex() == 2
     ed.select_tool("history")
-    assert ed.inspector_tabs.currentIndex() == 3
+    assert ed.inspector_tabs.currentIndex() == 2
 
     # Inspector collapse & expand works cleanly
     ed.btn_toggle_inspector.setChecked(False)
@@ -159,11 +161,13 @@ def test_inspector_routing_global_search_and_ops_redesign(qt_app: QApplication) 
     qt_app.processEvents()
     assert not ed.inspector_panel.isHidden()
 
-    # 2. Global Ctrl+K Search spans Dashboard, Editor Studio tools/Noise, Ops, and OCR
+    # 2. Global Ctrl+K Search spans Dashboard, Editor Studio tools/Noise, Classic ops, and OCR
     dlg = window._search_dialog
     assert any(e.tool_id == "editor:noise" for e in dlg.filter_entries("noise"))
     assert any(e.tool_id == "plate_recognition" for e in dlg.filter_entries("arabic plate"))
     assert any(e.tool_id == "sobel_horizontal" for e in dlg.filter_entries("sobel"))
+    assert any(e.tool_id == "editor_op:sobel_horizontal" for e in dlg.filter_entries("sobel"))
+    assert not any(e.tool_id == "editor:ops" for e in dlg.filter_entries("pixellab ops"))
 
     dlg._apply_filter("Noise")
     assert dlg.activate_current() is True
@@ -171,40 +175,40 @@ def test_inspector_routing_global_search_and_ops_redesign(qt_app: QApplication) 
     assert ed._active_rail_tool == "noise"
     assert ed.tool_props_stack.currentIndex() == 6
 
-    # 3. Redesigned PixelLab Ops: 9 Dashboard categories (25 ops total), multi-word search, Detail View, Back nav
-    ed.select_tool("ops")
+    # 3. Unified LEFT Sidebar Classic Processing: 9 Dashboard categories (24 distinct ops, 25 total IDs)
     grouped = list_operations_by_category()
     assert len(grouped) == 7
     assert sum(len(v) for v in grouped.values()) == 25
     assert len(EDITOR_DASHBOARD_CATEGORIES) == 9
     assert [len(g.tool_ids) for g in EDITOR_DASHBOARD_CATEGORIES] == [3, 5, 2, 5, 4, 5, 1, 0, 0]
-    assert ed.ops_view_stack.currentIndex() == 0
+    assert tuple(window._editor_cat_headers.keys()) == tuple(c.key for c in CATEGORIES)
+    assert [len(window._editor_cat_tool_ids[c.key]) for c in CATEGORIES] == [3, 4, 2, 5, 4, 5, 1, 0, 0]
+    assert not hasattr(ed, "ops_view_stack")
 
     assert len(search_editor_operations("sobel edge")) >= 3
     assert len(search_editor_operations("ideal dft")) == 1
 
-    ed.op_search_input.setText("ideal dft")
+    window.sidebar_search_input.setText("ideal dft")
     qt_app.processEvents()
-    assert ed.visible_ops_tool_ids() == ["ideal_low_pass_dft"]
-    ed._ops_item_buttons["ideal_low_pass_dft"].click()
+    visible_ops = [tid for tid, btn in window._editor_op_buttons.items() if not btn.isHidden()]
+    assert visible_ops == ["ideal_low_pass_dft"]
+    window._editor_op_buttons["ideal_low_pass_dft"].click()
     qt_app.processEvents()
-    assert ed.ops_view_stack.currentIndex() == 1
+    assert ed.inspector_tabs.currentIndex() == 0
+    assert ed.tool_props_stack.currentIndex() == 7
     assert "Ideal Low-Pass Filter (DFT)" in ed.op_selected_title.text()
+    assert window._editor_op_buttons["ideal_low_pass_dft"].property("active") == "true"
 
     ed.btn_toggle_op_details.click()
     assert not ed.op_details_box.isHidden()
     ed.btn_toggle_op_details.click()
 
-    ed.btn_back_to_ops.click()
+    window.sidebar_search_input.clear()
     qt_app.processEvents()
-    assert ed.ops_view_stack.currentIndex() == 0
-    assert ed.op_search_input.text() == "ideal dft"
+    visible_after_clear = [tid for tid, btn in window._editor_op_buttons.items() if not btn.isHidden()]
+    assert len(visible_after_clear) == 24
 
-    ed.op_search_input.clear()
-    qt_app.processEvents()
-    assert len(ed.visible_ops_tool_ids()) == 25
-
-    # 4. Zero overflow across ALL 4 resolutions with Noise & expanded Ops Formula details
+    # 4. Zero overflow across ALL 4 resolutions with Noise & expanded Classic Formula details
     for w, h in ((1180, 740), (1366, 768), (1600, 900), (1920, 1080)):
         window.resize(w, h)
         window.navigate_to("editor_studio")
@@ -216,19 +220,12 @@ def test_inspector_routing_global_search_and_ops_redesign(qt_app: QApplication) 
             assert sa.widget().width() <= sa.viewport().width(), (  # type: ignore[union-attr]
                 f"Noise {nt} overflowed at {w}x{h}"
             )
-        ed.select_tool("ops")
-        ed.show_operations_catalog()
-        qt_app.processEvents()
-        sa_cat = ed.inspector_tabs.currentWidget()
-        assert sa_cat.widget().width() <= sa_cat.viewport().width(), (  # type: ignore[union-attr]
-            f"Ops Catalog overflowed at {w}x{h}"
-        )
         ed.select_operation("histogram_equalization")
         ed.btn_toggle_op_details.setChecked(True)
         qt_app.processEvents()
         sa_ops = ed.inspector_tabs.currentWidget()
         assert sa_ops.widget().width() <= sa_ops.viewport().width(), (  # type: ignore[union-attr]
-            f"Ops Detail panel overflowed at {w}x{h}"
+            f"Classic Detail panel overflowed at {w}x{h}"
         )
         assert ed.btn_toggle_inspector.geometry().right() <= ed.width(), (
             f"Editor toolbar overflowed at {w}x{h}"

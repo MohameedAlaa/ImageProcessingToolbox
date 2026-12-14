@@ -830,7 +830,8 @@ def build_stylesheet() -> str:
         border: 1px solid {p['accent_primary']};
     }}
 
-    QPushButton[variant="cat_header"] {{
+    QPushButton[variant="cat_header"],
+    QPushButton[variant="editor_cat_header"] {{
         background-color: transparent;
         color: {p['text_muted']};
         border: 1px solid transparent;
@@ -843,7 +844,14 @@ def build_stylesheet() -> str:
         letter-spacing: 0.9px;
     }}
 
-    QPushButton[variant="cat_header"]:hover {{
+    QPushButton[variant="editor_cat_header"] {{
+        padding: 7px 4px 3px 4px;
+        font-size: 9.5px;
+        letter-spacing: 0.25px;
+    }}
+
+    QPushButton[variant="cat_header"]:hover,
+    QPushButton[variant="editor_cat_header"]:hover {{
         color: {p['text_primary']};
         background-color: {p['bg_surface']};
     }}

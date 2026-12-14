@@ -111,6 +111,11 @@ def flip_vertical(image: np.ndarray) -> np.ndarray:
     return flipping.apply(image, flip_code=flipping.FLIP_X)
 
 
+def flip_both(image: np.ndarray) -> np.ndarray:
+    """Mirror image across both horizontal and vertical axes (180° flip)."""
+    return flipping.apply(image, flip_code=flipping.FLIP_BOTH)
+
+
 def crop_image(image: np.ndarray, x: int, y: int, width: int, height: int) -> np.ndarray:
     """Extract sub-rectangle ``[y:y+height, x:x+width]`` with strict bounds validation."""
     validate_image(image)

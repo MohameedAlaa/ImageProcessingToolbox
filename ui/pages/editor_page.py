@@ -58,13 +58,11 @@ from editor.noise import (
     generate_random_seed,
 )
 from editor.operation_adapter import (
-    EDITOR_DASHBOARD_CATEGORIES,
     DFTCacheSlot,
     EditorOpExecutionResult,
     ParamSpec,
     execute_editor_operation,
     get_editor_operation,
-    list_operations_by_dashboard_category,
 )
 from editor.selection import SelectionShape, SelectionState
 from operations.frequency_domain import ideal_low_pass
@@ -81,7 +79,7 @@ _TOOL_LABELS: dict[str, str] = {
     "resize": "Resize (S)",
     "noise": "Noise (N)",
     "adjust": "Adjustments (A)",
-    "ops": "PixelLab Ops (P)",
+    "ops": "Classic Processing (P)",
     "history": "History",
 }
 
@@ -93,7 +91,14 @@ _TOOL_STACK_INDEX: dict[str, int] = {
     "resize": 4,
     "select": 5,
     "noise": 6,
+    "ops": 7,
 }
+
+# Right Inspector tab indices (Tool, Adjust, History). Classic Processing operations are
+# configured inside the Tool tab (stack 7); they are browsed only from the LEFT sidebar.
+_TAB_TOOL: int = 0
+_TAB_ADJUST: int = 1
+_TAB_HISTORY: int = 2
 
 _NOISE_DEFAULT_PARAMS = NoiseParams()
 
@@ -449,19 +454,14 @@ class EditorStudioPage(QWidget):
         self._current_tool_id: str = "traditional_filter"
         self._active_rail_tool: str = "pan"
         self._last_tool_tab_key: str = "pan"
+        self._populated_tool_id: str | None = None
         self.tool_rail_buttons: dict[str, QPushButton] = {}
         self._param_widgets: dict[str, tuple[ParamSpec, Any]] = {}
         self._adj_controls: dict[str, tuple[QSlider, Any, float]] = {}
         self._adj_labels: dict[str, QLabel] = {}
         self._adj_reset_btns: dict[str, QPushButton] = {}
-        self._ops_cat_expanded: dict[str, bool] = {}
-        self._ops_cat_defaults: dict[str, bool] = {}
-        self._ops_category_frames: dict[str, QFrame] = {}
-        self._ops_category_buttons: dict[str, QPushButton] = {}
-        self._ops_category_bodies: dict[str, QWidget] = {}
-        self._ops_cat_empty_labels: dict[str, QLabel] = {}
-        self._ops_item_buttons: dict[str, QPushButton] = {}
-        self._ops_catalog_scroll_pos: int = 0
+        # Classic Processing operation buttons owned by the MainWindow LEFT sidebar (stateless view).
+        self.op_nav_buttons: dict[str, QPushButton] = {}
         self._pending_tasks: list[QRunnable] = []
 
         # Dedicated Noise preview state (stable seed per preview session; never accumulates)
@@ -666,9 +666,27 @@ class EditorStudioPage(QWidget):
             else:
                 btn.setEnabled(has_img)
 
+    def bind_external_op_buttons(self, buttons: dict[str, QPushButton]) -> None:
+        """Bind LEFT sidebar Classic Processing operation buttons (keyed by Editor ``tool_id``)."""
+        self.op_nav_buttons = dict(buttons)
+        has_img = self.document.has_image()
+        for btn in self.op_nav_buttons.values():
+            btn.setEnabled(has_img)
+        self._sync_external_nav_highlight()
+
     def _sync_external_nav_highlight(self) -> None:
         for key, btn in self.tool_rail_buttons.items():
             is_act = key == self._active_rail_tool
+            btn.blockSignals(True)
+            if btn.isCheckable():
+                btn.setChecked(is_act)
+            btn.setProperty("active", "true" if is_act else "false")
+            btn.blockSignals(False)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+        ops_active = self._active_rail_tool == "ops"
+        for tid, btn in self.op_nav_buttons.items():
+            is_act = ops_active and tid == self._current_tool_id
             btn.blockSignals(True)
             if btn.isCheckable():
                 btn.setChecked(is_act)
@@ -797,11 +815,6 @@ class EditorStudioPage(QWidget):
             "Adjust",
         )
         self.inspector_tabs.addTab(
-            self._build_operations_tab(),
-            make_icon("basics", PALETTE["text_secondary"], 12),
-            "Ops",
-        )
-        self.inspector_tabs.addTab(
             self._build_history_tab(),
             make_icon("history", PALETTE["text_secondary"], 12),
             "History",
@@ -834,7 +847,7 @@ class EditorStudioPage(QWidget):
             "1. Canvas & Geometry — Pan, Selection, Crop, Rotate, Flip, Resize\n"
             "2. Adjustments — Live Light & Color tuning\n"
             "3. Effects — Dedicated Noise synthesis (4 models)\n"
-            "4. PixelLab Ops — All 25 classic operations\n"
+            "4. Classic Processing — 9 Dashboard categories, configured here\n"
             "5. History — Step list, Undo, Redo & Export"
         )
         desc.setObjectName("MutedText")
@@ -891,7 +904,7 @@ class EditorStudioPage(QWidget):
         self.btn_quick_rotate = QPushButton("Rotate (R)")
         self.btn_quick_adjust = QPushButton("Adjust (A)")
         self.btn_quick_noise = QPushButton("Noise (N)")
-        self.btn_quick_ops = QPushButton("PixelLab Ops (P)")
+        self.btn_quick_ops = QPushButton("Classic Processing (P)")
         for b, target in (
             (self.btn_quick_crop, "crop"),
             (self.btn_quick_rotate, "rotate"),
@@ -1092,7 +1105,16 @@ class EditorStudioPage(QWidget):
         self.btn_flip_v.clicked.connect(lambda: self._apply_quick_transform("flip_v"))
         f_lay.addWidget(self.btn_flip_v)
 
-        flip_note = QLabel("Uses operations.geometry.flipping cleanly and pushes a committed step to History.")
+        self.btn_flip_both = QPushButton("  Flip Both Axes (180°)")
+        self.btn_flip_both.setProperty("variant", "compact")
+        self.btn_flip_both.setIcon(make_icon("rotate_cw", PALETTE["text_primary"], 14))
+        self.btn_flip_both.clicked.connect(lambda: self._apply_quick_transform("flip_both"))
+        f_lay.addWidget(self.btn_flip_both)
+
+        flip_note = QLabel(
+            "Flip is the canonical Editor tool for the academic Flipping operation "
+            "(cv2.flip codes 1, 0, and -1). Each action commits one step to History."
+        )
         flip_note.setObjectName("MutedText")
         flip_note.setWordWrap(True)
         f_lay.addWidget(flip_note)
@@ -1232,7 +1254,7 @@ class EditorStudioPage(QWidget):
         self.sel_info_label.setWordWrap(True)
         s_lay.addWidget(self.sel_info_label)
 
-        self.btn_use_sel_ops = QPushButton("Process Selection in PixelLab Ops →")
+        self.btn_use_sel_ops = QPushButton("Process Selection with Classic Operation →")
         self.btn_use_sel_ops.setProperty("variant", "compact")
         self.btn_use_sel_ops.clicked.connect(self._jump_to_selection_ops)
         s_lay.addWidget(self.btn_use_sel_ops)
@@ -1242,9 +1264,13 @@ class EditorStudioPage(QWidget):
         # ---- Stack 6: Dedicated Noise Synthesis Tool ----
         self.tool_props_stack.addWidget(self._build_noise_tool_page())
 
+        # ---- Stack 7: Selected Classic Processing Operation (chosen from LEFT sidebar) ----
+        self.tool_props_stack.addWidget(self._build_operation_tool_page())
+
         layout.addWidget(self.tool_props_stack)
         layout.addStretch(1)
-        return self._wrap_tab_scroll(container)
+        self.tool_tab_scroll = self._wrap_tab_scroll(container)
+        return self.tool_tab_scroll
 
     def _build_noise_tool_page(self) -> QFrame:
         card = QFrame()
@@ -1713,160 +1739,20 @@ class EditorStudioPage(QWidget):
         layout.addStretch(1)
         return self._wrap_tab_scroll(container)
 
-    def _build_operations_tab(self) -> QScrollArea:
-        container = QWidget()
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(6, 8, 6, 12)
-        layout.setSpacing(8)
-
-        self.ops_view_stack = _AdaptiveStackedWidget()
-
-        # ==============================================================
-        # VIEW 0: Dashboard-Style 9-Category Expandable Catalog + Search
-        # ==============================================================
-        self.ops_catalog_page = QWidget()
-        cat_root = QVBoxLayout(self.ops_catalog_page)
-        cat_root.setContentsMargins(0, 0, 0, 0)
-        cat_root.setSpacing(8)
-
-        hdr_row = QHBoxLayout()
-        hdr_row.setSpacing(6)
-        hdr_col = QVBoxLayout()
-        hdr_col.setSpacing(1)
-        hdr = QLabel("PixelLab Ops")
-        hdr.setObjectName("SectionTitle")
-        sub_hdr = QLabel("25 Classic Operations · 9 Categories")
-        sub_hdr.setObjectName("MutedText")
-        hdr_col.addWidget(hdr)
-        hdr_col.addWidget(sub_hdr)
-        hdr_row.addLayout(hdr_col, stretch=1)
-        self.op_match_label = QLabel("25 ops")
-        self.op_match_label.setObjectName("StatusPill")
-        self.op_match_label.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
-        hdr_row.addWidget(self.op_match_label, alignment=Qt.AlignmentFlag.AlignTop)
-        cat_root.addLayout(hdr_row)
-
-        self.op_search_input = QLineEdit()
-        self.op_search_input.setObjectName("PaletteSearch")
-        self.op_search_input.setPlaceholderText("Search operations or categories...")
-        self.op_search_input.setAccessibleName("Search Editor Operations")
-        self.op_search_input.setClearButtonEnabled(True)
-        self.op_search_input.textChanged.connect(self._on_op_search_changed)
-        cat_root.addWidget(self.op_search_input)
-
-        self._ops_accordion_layout = QVBoxLayout()
-        self._ops_accordion_layout.setContentsMargins(0, 0, 0, 0)
-        self._ops_accordion_layout.setSpacing(6)
-
-        self._ops_cat_expanded.clear()
-        self._ops_cat_defaults.clear()
-        self._ops_category_frames.clear()
-        self._ops_category_buttons.clear()
-        self._ops_category_bodies.clear()
-        self._ops_cat_empty_labels.clear()
-        self._ops_item_buttons.clear()
-
-        for group, ops in list_operations_by_dashboard_category():
-            total_in_cat = len(ops)
-            expanded_default = total_in_cat > 0
-            self._ops_cat_expanded[group.key] = expanded_default
-            self._ops_cat_defaults[group.key] = expanded_default
-
-            grp_frame = QFrame()
-            grp_frame.setObjectName("OpsCategoryGroup")
-            gf_lay = QVBoxLayout(grp_frame)
-            gf_lay.setContentsMargins(4, 4, 4, 5)
-            gf_lay.setSpacing(3)
-
-            arrow = "▾" if expanded_default else "▸"
-            cat_btn = QPushButton(f"{arrow}  {group.title} ({total_in_cat})")
-            cat_btn.setProperty("variant", "ops_cat_header")
-            cat_btn.setIcon(make_icon(group.icon, PALETTE["accent_primary"], 14))
-            cat_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            cat_btn.setToolTip(f"{group.title}: {group.description}")
-            cat_btn.setAccessibleName(f"{group.title} ({total_in_cat})")
-            cat_btn.clicked.connect(lambda _c=False, ck=group.key: self.toggle_ops_category(ck))
-            gf_lay.addWidget(cat_btn)
-
-            body = QWidget()
-            b_lay = QVBoxLayout(body)
-            b_lay.setContentsMargins(6, 2, 4, 3)
-            b_lay.setSpacing(2)
-
-            if total_in_cat > 0:
-                for spec in ops:
-                    op_btn = QPushButton(spec.title.replace("&", "&&"))
-                    op_btn.setProperty("variant", "ops_item")
-                    op_btn.setProperty("active", "true" if spec.tool_id == self._current_tool_id else "false")
-                    op_btn.setIcon(make_icon("chevron_right", PALETTE["text_muted"], 11))
-                    op_btn.setMinimumWidth(0)
-                    op_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-                    op_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-                    op_btn.setToolTip(f"{spec.title} [{spec.capability.badge_label}] — {spec.summary}")
-                    op_btn.setAccessibleName(f"{spec.title} ({group.title})")
-                    op_btn.clicked.connect(
-                        lambda _c=False, tid=spec.tool_id: self.open_operation_detail(tid)
-                    )
-                    b_lay.addWidget(op_btn)
-                    self._ops_item_buttons[spec.tool_id] = op_btn
-            else:
-                empty_lbl = QLabel("Available in Dashboard workspace (0 Editor integrations)")
-                empty_lbl.setObjectName("MutedText")
-                empty_lbl.setWordWrap(True)
-                empty_lbl.setMinimumWidth(0)
-                empty_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-                empty_lbl.setStyleSheet(f"font-size: 11px; color: {PALETTE['text_muted']}; padding: 3px 6px;")
-                b_lay.addWidget(empty_lbl)
-                self._ops_cat_empty_labels[group.key] = empty_lbl
-
-            body.setVisible(expanded_default)
-            gf_lay.addWidget(body)
-
-            self._ops_category_frames[group.key] = grp_frame
-            self._ops_category_buttons[group.key] = cat_btn
-            self._ops_category_bodies[group.key] = body
-            self._ops_accordion_layout.addWidget(grp_frame)
-
-        cat_root.addLayout(self._ops_accordion_layout)
-
-        self.ops_empty_search_card = QFrame()
-        self.ops_empty_search_card.setObjectName("InspectorSubCard")
-        es_lay = QVBoxLayout(self.ops_empty_search_card)
-        es_lay.setContentsMargins(12, 12, 12, 12)
-        es_lay.setSpacing(8)
-        es_lbl = QLabel("No matching Editor operations found across any category.")
-        es_lbl.setObjectName("MutedText")
-        es_lbl.setWordWrap(True)
-        es_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        es_lay.addWidget(es_lbl)
-        self.btn_ops_clear_search = QPushButton("Clear Search")
-        self.btn_ops_clear_search.setProperty("variant", "compact")
-        self.btn_ops_clear_search.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_ops_clear_search.clicked.connect(self.op_search_input.clear)
-        es_lay.addWidget(self.btn_ops_clear_search)
-        self.ops_empty_search_card.hide()
-        cat_root.addWidget(self.ops_empty_search_card)
-        cat_root.addStretch(1)
-
-        self.ops_view_stack.addWidget(self.ops_catalog_page)
-
-        # ==============================================================
-        # VIEW 1: Selected Operation Configuration & Execution View
-        # ==============================================================
+    def _build_operation_tool_page(self) -> QWidget:
+        """Build the Tool-tab configuration page for the Classic Processing operation chosen in the LEFT sidebar."""
         self.ops_detail_page = QWidget()
+        self.ops_detail_page.setMinimumWidth(0)
         det_lay = QVBoxLayout(self.ops_detail_page)
         det_lay.setContentsMargins(0, 0, 0, 0)
         det_lay.setSpacing(8)
 
         nav_bar = QHBoxLayout()
         nav_bar.setSpacing(6)
-        self.btn_back_to_ops = QPushButton("← Back to Operations")
-        self.btn_back_to_ops.setProperty("variant", "back_nav")
-        self.btn_back_to_ops.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_back_to_ops.setToolTip("Return to the categorized PixelLab Ops list without losing filter state")
-        self.btn_back_to_ops.setAccessibleName("Back to Operations")
-        self.btn_back_to_ops.clicked.connect(self.show_operations_catalog)
-        nav_bar.addWidget(self.btn_back_to_ops)
+        op_hdr = QLabel("CLASSIC PROCESSING")
+        op_hdr.setObjectName("CategoryHeader")
+        op_hdr.setStyleSheet("padding: 0px;")
+        nav_bar.addWidget(op_hdr)
         nav_bar.addStretch(1)
         self.op_detail_category_label = QLabel("Smoothing Filters")
         self.op_detail_category_label.setObjectName("StatusPill")
@@ -2049,13 +1935,7 @@ class EditorStudioPage(QWidget):
         det_lay.addWidget(diag_box)
         det_lay.addStretch(1)
 
-        self.ops_view_stack.addWidget(self.ops_detail_page)
-        self.ops_view_stack.setCurrentIndex(0)
-
-        layout.addWidget(self.ops_view_stack)
-        self.ops_tab_scroll = self._wrap_tab_scroll(container)
-        self.ops_catalog_scroll = self.ops_tab_scroll
-        return self.ops_tab_scroll
+        return self.ops_detail_page
 
     def _build_history_tab(self) -> QScrollArea:
         container = QWidget()
@@ -2491,14 +2371,14 @@ class EditorStudioPage(QWidget):
             self.tool_props_stack.setCurrentIndex(_TOOL_STACK_INDEX[key])
             if key == "noise":
                 self._sync_noise_ui_metadata()
+            if key == "ops":
+                self._sync_op_compatibility_ui()
             if switch_tab:
-                self.inspector_tabs.setCurrentIndex(0)
+                self.inspector_tabs.setCurrentIndex(_TAB_TOOL)
         elif key == "adjust" and switch_tab:
-            self.inspector_tabs.setCurrentIndex(1)
-        elif key == "ops" and switch_tab:
-            self.inspector_tabs.setCurrentIndex(2)
+            self.inspector_tabs.setCurrentIndex(_TAB_ADJUST)
         elif key == "history" and switch_tab:
-            self.inspector_tabs.setCurrentIndex(3)
+            self.inspector_tabs.setCurrentIndex(_TAB_HISTORY)
 
         self._sync_external_nav_highlight()
         self._sync_status_strip()
@@ -2508,16 +2388,13 @@ class EditorStudioPage(QWidget):
         self.select_tool(key, switch_tab=switch_tab)
 
     def _on_inspector_tab_changed(self, idx: int) -> None:
-        if idx == 0 and self._active_rail_tool not in _TOOL_STACK_INDEX:
+        if idx == _TAB_TOOL and self._active_rail_tool not in _TOOL_STACK_INDEX:
             self.select_tool(self._last_tool_tab_key, switch_tab=False)
             return
-        if idx == 1 and self._active_rail_tool != "adjust":
+        if idx == _TAB_ADJUST and self._active_rail_tool != "adjust":
             self.select_tool("adjust", switch_tab=False)
             return
-        if idx == 2 and self._active_rail_tool != "ops":
-            self.select_tool("ops", switch_tab=False)
-            return
-        if idx == 3 and self._active_rail_tool != "history":
+        if idx == _TAB_HISTORY and self._active_rail_tool != "history":
             self.select_tool("history", switch_tab=False)
             return
         self._sync_status_strip()
@@ -2609,6 +2486,7 @@ class EditorStudioPage(QWidget):
             "rot_180": (basic_edits.rotate_180, "Rotate 180°"),
             "flip_h": (basic_edits.flip_horizontal, "Flip Horizontal"),
             "flip_v": (basic_edits.flip_vertical, "Flip Vertical"),
+            "flip_both": (basic_edits.flip_both, "Flip Both Axes"),
         }
         fn, label = mapping[kind]
         try:
@@ -2934,7 +2812,10 @@ class EditorStudioPage(QWidget):
         self._refresh_active_region_preview()
 
     def _jump_to_selection_ops(self) -> None:
-        self.select_tool("ops", switch_tab=True)
+        if not get_editor_operation(self._current_tool_id).supports_selection:
+            self.select_operation("traditional_filter", switch_tab=True)
+        else:
+            self.select_tool("ops", switch_tab=True)
         if self.scope_sel_radio.isEnabled():
             self.scope_sel_radio.setChecked(True)
 
@@ -3240,137 +3121,41 @@ class EditorStudioPage(QWidget):
     # ------------------------------------------------------------------
     # Existing 25 PixelLab Operations Browser & Async Execution
     # ------------------------------------------------------------------
-    def _sync_ops_category_header(self, category_key: str, *, expanded: bool, count: int) -> None:
-        btn = self._ops_category_buttons.get(category_key)
-        group = next((g for g in EDITOR_DASHBOARD_CATEGORIES if g.key == category_key), None)
-        if btn is None or group is None:
-            return
-        arrow = "▾" if expanded else "▸"
-        btn.setText(f"{arrow}  {group.title} ({count})")
-
-    def toggle_ops_category(self, category_key: str) -> None:
-        """Expand or collapse an Ops accordion category while preserving other states."""
-        if category_key not in self._ops_cat_expanded:
-            return
-        q = self.op_search_input.text().strip()
-        if q:
-            body = self._ops_category_bodies[category_key]
-            expanded = not body.isVisible()
-            body.setVisible(expanded)
-            visible_count = sum(
-                1 for spec in next(
-                    (ops for grp, ops in list_operations_by_dashboard_category(q) if grp.key == category_key),
-                    [],
-                )
-            )
-            self._sync_ops_category_header(category_key, expanded=expanded, count=visible_count)
-            return
-
-        expanded = not self._ops_cat_expanded[category_key]
-        self._ops_cat_expanded[category_key] = expanded
-        self._ops_category_bodies[category_key].setVisible(expanded)
-        group = next((g for g in EDITOR_DASHBOARD_CATEGORIES if g.key == category_key), None)
-        self._sync_ops_category_header(
-            category_key,
-            expanded=expanded,
-            count=len(group.tool_ids) if group is not None else 0,
-        )
-
-    def is_ops_category_expanded(self, category_key: str) -> bool:
-        """Return whether the given Ops category accordion body is currently expanded."""
-        body = self._ops_category_bodies.get(category_key)
-        return bool(body is not None and not body.isHidden())
-
-    def visible_ops_tool_ids(self) -> list[str]:
-        """Return currently visible operation IDs in the Ops category accordion."""
-        visible: list[str] = []
-        for group in EDITOR_DASHBOARD_CATEGORIES:
-            frame = self._ops_category_frames.get(group.key)
-            body = self._ops_category_bodies.get(group.key)
-            if frame is None or frame.isHidden() or body is None or body.isHidden():
-                continue
-            for tid in group.tool_ids:
-                btn = self._ops_item_buttons.get(tid)
-                if btn is not None and not btn.isHidden():
-                    visible.append(tid)
-        return visible
-
-    def _apply_ops_catalog_filter(self, query: str) -> None:
-        q = query.strip()
-        grouped = list_operations_by_dashboard_category(q)
-        if not q:
-            self.ops_empty_search_card.hide()
-            self.op_match_label.setText("25 ops")
-            for group, ops in grouped:
-                frame = self._ops_category_frames[group.key]
-                body = self._ops_category_bodies[group.key]
-                expanded = self._ops_cat_expanded.get(group.key, len(ops) > 0)
-                frame.setVisible(True)
-                body.setVisible(expanded)
-                self._sync_ops_category_header(group.key, expanded=expanded, count=len(ops))
-                for spec in ops:
-                    self._ops_item_buttons[spec.tool_id].setVisible(True)
-            return
-
-        total_matches = sum(len(ops) for _, ops in grouped)
-        self.op_match_label.setText(f"{total_matches} match" + ("" if total_matches == 1 else "es"))
-        self.ops_empty_search_card.setVisible(total_matches == 0)
-
-        for group, matched_ops in grouped:
-            frame = self._ops_category_frames[group.key]
-            body = self._ops_category_bodies[group.key]
-            matched_ids = {spec.tool_id for spec in matched_ops}
-            has_match = len(matched_ops) > 0
-            frame.setVisible(has_match)
-            if has_match:
-                body.setVisible(True)
-                self._sync_ops_category_header(group.key, expanded=True, count=len(matched_ops))
-            for tid in group.tool_ids:
-                self._ops_item_buttons[tid].setVisible(tid in matched_ids)
-
-    def _on_op_search_changed(self, query: str) -> None:
-        self._apply_ops_catalog_filter(query)
-
     def _on_op_details_toggled(self, expanded: bool) -> None:
         self.btn_toggle_op_details.setText(
-            "Formula && Kernel Details ▾" if expanded else "Formula && Kernel Details ▸"
+            "Formula && Kernel Details \u25be" if expanded else "Formula && Kernel Details \u25b8"
         )
         self.op_details_box.setVisible(expanded)
 
-    def _sync_ops_item_highlights(self) -> None:
-        for tid, btn in self._ops_item_buttons.items():
-            is_act = tid == self._current_tool_id
-            btn.setProperty("active", "true" if is_act else "false")
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
-
-    def open_operation_detail(self, tool_id: str, *, switch_tab: bool = False) -> None:
-        """Open configuration view for one of the 25 operations without auto-executing."""
-        get_editor_operation(tool_id)
-        if self.ops_view_stack.currentIndex() == 0:
-            self._ops_catalog_scroll_pos = self.ops_tab_scroll.verticalScrollBar().value()
-        self._current_tool_id = str(tool_id)
-        self._sync_ops_item_highlights()
-        self._populate_operation_params(self._current_tool_id)
-        self._sync_op_compatibility_ui()
-        self.ops_view_stack.setCurrentIndex(1)
-        self.ops_tab_scroll.verticalScrollBar().setValue(0)
-        if switch_tab:
-            self.select_tool("ops", switch_tab=True)
-
-    def show_operations_catalog(self) -> None:
-        """Return from Operation Detail view back to the 9-category Ops accordion."""
-        if self.ops_view_stack.currentIndex() == 0:
-            return
-        self.ops_view_stack.setCurrentIndex(0)
-        self._apply_ops_catalog_filter(self.op_search_input.text())
-        saved_scroll = self._ops_catalog_scroll_pos
-        self.ops_tab_scroll.verticalScrollBar().setValue(saved_scroll)
-        QTimer.singleShot(0, lambda pos=saved_scroll: self.ops_tab_scroll.verticalScrollBar().setValue(pos))
-
     def select_operation(self, tool_id: str, *, switch_tab: bool = True) -> None:
-        """Programmatically select any of the 25 existing PixelLab operations in the Editor."""
-        self.open_operation_detail(tool_id, switch_tab=switch_tab)
+        """Select a Classic Processing operation and configure it in the Tool Inspector (no auto-run).
+
+        Operations consolidated into a primary Editor tool (``flipping`` -> Geometry ``flip``)
+        route to that canonical tool while ``execute_editor_operation`` keeps accepting their ID.
+        """
+        spec = get_editor_operation(tool_id)
+        if spec.consolidated_into is not None:
+            self.select_tool(spec.consolidated_into, switch_tab=switch_tab)
+            return
+        changed = str(tool_id) != self._current_tool_id
+        if changed and self._active_rail_tool == "ops":
+            self._clear_uncommitted_preview_only()
+        self._current_tool_id = str(tool_id)
+        if changed or self._populated_tool_id != self._current_tool_id:
+            self._populate_operation_params(self._current_tool_id)
+        self._sync_op_compatibility_ui()
+        self.select_tool("ops", switch_tab=switch_tab)
+        if hasattr(self, "tool_tab_scroll"):
+            self.tool_tab_scroll.verticalScrollBar().setValue(0)
+
+    def open_operation_detail(self, tool_id: str, *, switch_tab: bool = True) -> None:
+        """Backward-compatible alias for :meth:`select_operation`."""
+        self.select_operation(tool_id, switch_tab=switch_tab)
+
+    @property
+    def current_operation_id(self) -> str:
+        """Return the Editor ``tool_id`` currently configured in the Tool Inspector."""
+        return self._current_tool_id
 
     def _clear_op_params_layout(self) -> None:
         self._param_widgets.clear()
@@ -3383,6 +3168,7 @@ class EditorStudioPage(QWidget):
 
     def _populate_operation_params(self, tool_id: str) -> None:
         self._clear_op_params_layout()
+        self._populated_tool_id = str(tool_id)
         spec = get_editor_operation(tool_id)
         if not spec.params:
             lbl = QLabel("Fixed academic formula / kernel — no user parameters required.")
@@ -3830,7 +3616,10 @@ class EditorStudioPage(QWidget):
         h, w = display.shape[:2]
         ch = 1 if display.ndim == 2 else display.shape[2]
         mode = "GRAY" if ch == 1 else ("RGBA" if ch == 4 else "RGB")
-        tool_name = _TOOL_LABELS.get(self._active_rail_tool, self._active_rail_tool).split(" (")[0]
+        if self._active_rail_tool == "ops":
+            tool_name = get_editor_operation(self._current_tool_id).title
+        else:
+            tool_name = _TOOL_LABELS.get(self._active_rail_tool, self._active_rail_tool).split(" (")[0]
         sel = self.document.selection
         sel_txt = f" · Sel {sel.width}×{sel.height}" if sel.is_active else ""
         zoom_pct = int(round(self.canvas.zoom_factor * 100))
@@ -3868,6 +3657,8 @@ class EditorStudioPage(QWidget):
 
         for key, btn in self.tool_rail_buttons.items():
             btn.setEnabled(has_img or key == "pan")
+        for btn in self.op_nav_buttons.values():
+            btn.setEnabled(has_img)
 
         if hasattr(self, "btn_noise_preview"):
             self.btn_noise_preview.setEnabled(has_img and not self._is_processing)
