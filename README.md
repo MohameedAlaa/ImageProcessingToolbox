@@ -1,6 +1,6 @@
 # PixelLab | Image Processing Toolbox
 
-A modern **PySide6** desktop workstation implementing classical digital image processing algorithms from **11 authoritative C++ OpenCV source files** and **18 Digital Image Processing Labs** in clean, modular Python — organized around three permanent top-level workspaces: **Dashboard** (33 academic operations across 9 categories), **Editor Studio** (contextual three-column editor with standalone Noise synthesis and 25 classic operations), and **Arabic Plate OCR** (offline Applied AI Egyptian ANPR).
+A modern **PySide6** desktop workstation implementing classical digital image processing algorithms from **11 authoritative C++ OpenCV source files** and **18 Digital Image Processing Labs** in clean, modular Python — organized around three permanent top-level workspaces: **Dashboard** (33 academic operations across 9 categories), **Editor Studio** (contextual three-column editor with standalone Noise synthesis and 25 classic operations), and **Arabic Plate OCR** (offline Applied AI bilingual Arabic & English ANPR).
 
 ![PixelLab Dashboard](docs/screenshots/pixellab_dashboard.png)
 
@@ -35,10 +35,10 @@ A modern **PySide6** desktop workstation implementing classical digital image pr
 
 ![Editor Studio PixelLab Ops](docs/screenshots/pixellab_editor_ops.png)
 
-### 3. Applied AI — Arabic Vehicle License Plate Recognition (`anpr/`)
+### 3. Applied AI — Bilingual Arabic & English License Plate Recognition (`anpr/`)
 ![Arabic Plate OCR Workspace](docs/screenshots/pixellab_arabic_ocr_result.png)
-- Completely isolated offline workspace under **`APPLIED AI → Arabic Plate OCR`**, running 100% locally on CPU via **ONNX Runtime** (`YOLOv9-T-384` plate detector + `PP-OCRv5` DBNet text detector + `PP-OCRv5` Arabic CTC recognizer).
-- Conditional perspective/affine deskewing, adaptive preprocessing variants, `visual_ltr_to_logical()` RTL decoding, NFC & digit normalization (`٠-٩` / `۰-۹` <-> `0-9`) with zero silent Arabic letter substitution, configurable Egyptian format validation (Cairo `3+3`, Giza `4+2`, Governorates `4+3`, 17-letter set), manual ROI selection, and editable RTL results preserving raw OCR output. See [ARABIC_PLATE_RECOGNITION.md](ARABIC_PLATE_RECOGNITION.md).
+- Completely isolated offline workspace under **`APPLIED AI → Arabic Plate OCR`**, running 100% locally on CPU via **ONNX Runtime** (`YOLOv9-T-384` plate detector + `PP-OCRv5` DBNet text detector + `PP-OCRv5` bilingual Arabic/Latin CTC recognizer with 747-token multilingual dictionary).
+- Automatic script identification (`ARABIC`, `LATIN`, `MIXED`, `UNKNOWN`), dynamic Qt RTL/LTR layout switching, height-proportional DBNet unclipping + overlap deduplication + row-by-row LTR reading order for English/Mixed plates alongside RTL ordering for Arabic, explicit detection status (`DETECTED`, `FAILED`, `MANUAL_ROI`, `FULL_IMAGE_FALLBACK`), operational abstention (`ABSTAINED` / `UNREADABLE`), script-aware normalization preserving visually ambiguous glyphs (`O/0`, `I/1`, `B/8`, `S/5`, `Z/2`, `ح/ج`, `ت/ب`), selectable validation profiles (`Auto`, `Egyptian Arabic`, `International Latin`, `None`), manual ROI selection, and editable results preserving raw OCR output. See [ARABIC_PLATE_RECOGNITION.md](ARABIC_PLATE_RECOGNITION.md).
 
 ## Architecture Overview
 
@@ -77,7 +77,7 @@ ImageProcessingToolbox/
    python main.py
    ```
 
-4. Run the full test suite (`258` tests across unit, Editor, Noise, navigation, GUI, real-ONNX ANPR, and audit regressions):
+4. Run the full test suite (`263` tests across unit, Editor, Noise, navigation, GUI, real-ONNX bilingual ANPR, and audit regressions):
 
    ```powershell
    python -m pytest -v
@@ -102,7 +102,7 @@ The three verified ONNX models (`19.66 MB` total) are stored locally in `assets/
 |---|---|---|---|
 | `yolo-v9-t-384-license-plates-end2end.onnx` | License plate detection | 7.41 MB | MIT (training data CC BY 4.0) |
 | `ch_PP-OCRv5_det_mobile.onnx` | In-plate text region detection | 4.60 MB | Apache-2.0 |
-| `arabic_PP-OCRv5_rec_mobile.onnx` | Arabic & digit CTC recognition | 7.65 MB | Apache-2.0 |
+| `arabic_PP-OCRv5_rec_mobile.onnx` | Bilingual Arabic, Latin & digit CTC recognition | 7.65 MB | Apache-2.0 |
 
 Runtime resolution order (`anpr/model_manager.py`): `PIXELLAB_ANPR_MODELS_DIR` → `%LOCALAPPDATA%\PixelLab\models\anpr` → PyInstaller `_MEIPASS\assets\models\anpr` → `assets\models\anpr`. No silent network downloads occur; if weights are removed, the UI requires explicit user confirmation before downloading over HTTPS with SHA-256 verification.
 

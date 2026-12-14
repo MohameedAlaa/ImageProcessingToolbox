@@ -1,8 +1,8 @@
-# Arabic Vehicle License Plate Recognition (ANPR) in PixelLab
+# Bilingual Arabic & English Vehicle License Plate Recognition (ANPR) in PixelLab
 
 ## 1. Feature Overview
 
-PixelLab includes a dedicated, locally executable **Arabic Vehicle License Plate Recognition** workspace (`Arabic Plate OCR`) targeting Egyptian vehicle license plates while keeping normalization and validation extensible to other Arabic formats.
+PixelLab includes a dedicated, locally executable **Bilingual Arabic & English Vehicle License Plate Recognition** workspace (`Arabic Plate OCR`) supporting Arabic plates (including Egyptian formats), English/Latin plates (`A–Z`, `0–9`), and mixed-script plates while keeping normalization and validation extensible.
 
 It is an **Applied AI and Computer Vision** workspace completely isolated from the 18 completed academic Labs, the 33 academic Toolbox operations across 9 categories, and the independent Editor Studio workspace. All detection, preprocessing, and Arabic OCR inference run **100% locally offline** on CPU using **ONNX Runtime** without uploading user images to external services.
 
@@ -31,16 +31,16 @@ Vehicle / Crop Image
 [Stage 5] anpr/preprocessor.py          build_preprocessing_variants() -> upscaled, CLAHE, illumination norm, header-stripped
   │
   ▼
-[Stage 6] anpr/ocr_engine.py            ArabicOCREngine protocol -> PaddleOnnxArabicOCREngine (DBNet + Arabic CTC + visual->logical)
+[Stage 6] anpr/ocr_engine.py            ArabicOCREngine / BilingualOCREngine -> PaddleOnnxArabicOCREngine (DBNet RETR_EXTERNAL + overlap NMS + bilingual CTC)
   │
   ▼
-[Stage 7] anpr/normalizer.py            normalize_plate_text() -> NFC Unicode, noise strip, Arabic-Indic/Persian/Western digits
+[Stage 7] anpr/normalizer.py            normalize_plate_text() -> identify_script() (ARABIC/LATIN/MIXED/UNKNOWN), NFC Unicode, non-destructive script normalization
   │
   ▼
-[Stage 8] anpr/validator.py             validate_plate_text() -> configurable Egyptian rules (Cairo 3+3, Giza 4+2, Governorates 4+3)
+[Stage 8] anpr/validator.py             validate_plate_text() -> selectable ValidationProfile (auto, egypt_arabic, international_latin, none)
   │
   ▼
-[Stage 9] anpr/pipeline.py              ANPRPipeline -> PlateRecognitionResult & PipelineResult (separate confidences & warnings)
+[Stage 9] anpr/pipeline.py              ANPRPipeline -> PlateRecognitionResult & PipelineResult (detection_status, recognition_status, abstained, warnings)
 ```
 
 ---
@@ -53,7 +53,7 @@ Vehicle / Crop Image
 |---|---|---|---|---|---|
 | **Plate Detection** | `yolo-v9-t-384-license-plates-end2end.onnx` | `ankandrew/open-image-models` (`v0.5.1+` assets) | 7.41 MB (`7,771,218 B`) | `888397b96d761c89db40bc9c305838e8652660f5e282c2cadebbe8d2951a77a8` | MIT (training data CC BY 4.0) |
 | **In-Plate Text Detection** | `ch_PP-OCRv5_det_mobile.onnx` | `RapidAI/RapidOCR` `v3.10.0` | 4.60 MB (`4,819,576 B`) | `4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae` | Apache-2.0 |
-| **Arabic Text Recognition** | `arabic_PP-OCRv5_rec_mobile.onnx` | `RapidAI/RapidOCR` `v3.10.0` | 7.65 MB (`8,023,828 B`) | `c1192e632d0baa9146ae5b756a0e635e3dc63c1733737ebfd1629e87144e9295` | Apache-2.0 |
+| **Bilingual Text Recognition** | `arabic_PP-OCRv5_rec_mobile.onnx` | `RapidAI/RapidOCR` `v3.10.0` | 7.65 MB (`8,023,828 B`) | `c1192e632d0baa9146ae5b756a0e635e3dc63c1733737ebfd1629e87144e9295` | Apache-2.0 |
 
 Total model storage footprint: **19.66 MB** (`20,614,622` bytes).
 
@@ -64,7 +64,7 @@ Total model storage footprint: **19.66 MB** (`20,614,622` bytes).
    - Runs directly on `onnxruntime` CPU (`52.4 ms` mean warm latency) without PyTorch or Ultralytics runtime dependencies.
    - `OpenCVHeuristicPlateDetector` is retained only as an explicit non-ML baseline/fallback interface (`confidence=None`).
 2. **Arabic OCR (`PaddleOnnxArabicOCREngine`)**:
-   - **Selected**: PP-OCRv5 DBNet (`ch_PP-OCRv5_det_mobile.onnx`) + PP-OCRv5 Arabic mobile CTC recognizer (`arabic_PP-OCRv5_rec_mobile.onnx`, 747-character dictionary embedded in ONNX `character` metadata covering all Arabic letters, Arabic-Indic digits `٠-٩`, and Western digits `0-9`).
+   - **Selected**: PP-OCRv5 DBNet (`ch_PP-OCRv5_det_mobile.onnx` using `RETR_EXTERNAL`, height-proportional `pad_x` unclipping, and overlap suppression) + PP-OCRv5 mobile CTC recognizer (`arabic_PP-OCRv5_rec_mobile.onnx`, 747-character dictionary embedded in ONNX `character` metadata containing `37` Arabic letters, `20` Arabic-Indic/Persian digits, `26` uppercase Latin `A–Z`, `26` lowercase `a–z`, and `10` Western digits `0–9`). DBNet per-row reading and direct single-line recognition compete transparently using script-neutral candidate scoring.
    - **Rejected**:
      - *Tesseract (`pytesseract`)*: Poor accuracy on non-document stylized plate glyphs, requires external native executable packaging, and breaks easily on two-column Egyptian plates.
      - *EasyOCR*: Requires bundling `torch` + `torchvision` (hundreds of MB in PyInstaller) and exhibits slow CPU latency.
@@ -73,29 +73,24 @@ Total model storage footprint: **19.66 MB** (`20,614,622` bytes).
 
 ---
 
-## 4. Arabic Unicode, Reading Direction, and Normalization
+## 4. Bilingual Script Identification, Directionality & Normalization
 
-1. **Empirical CTC Output Direction (`anpr/ocr_engine.py :: visual_ltr_to_logical`)**:
-   - Probing `arabic_PP-OCRv5_rec_mobile.onnx` directly proved that its CTC decoder emits tokens in **visual left-to-right** image column order (`x=0` to `x=W`).
-   - Digit runs (`0-9`, `٠-٩`) are already left-to-right; contiguous Arabic letter runs appear reversed visually (e.g., `'ج ب أ'` for logical `'أ ب ج'`).
-   - Furthermore, when DBNet splits wide-spaced Egyptian Arabic letters into separate bounding boxes, Arabic boxes must be ordered **right-to-left** (descending `bbox.x1`) while digit boxes remain left-to-right (ascending `bbox.x1`).
-   - `visual_ltr_to_logical()` reverses only contiguous Arabic-letter segments and aligns character confidences in sync—never blindly reversing mixed strings.
-2. **Deterministic Normalization (`anpr/normalizer.py :: normalize_plate_text`)**:
-   - Applies `unicodedata.normalize("NFC", text)`.
-   - Strips Arabic diacritics (`U+064B..U+065F`, `U+0670`), tatweel (`U+0640`), invisible BiDi control marks (`\u200B-\u200F`, `\u202A-\u202E`, `\u2066-\u2069`, `\uFEFF`), and punctuation noise.
-   - Maps Arabic-Indic (`٠..٩`) and Persian (`۰..۹`) digits to Western ASCII (`0..9`) for canonical `normalized_text` (`"أ ب ج 4521"`) and provides `display_arabic_text` with Arabic-Indic digits (`"أ ب ج ٤٥٢١"`).
-   - **Zero Silent Character Substitution**: Never rewrites one Arabic letter into a visually similar letter (e.g., `ح` is never silently converted to `ج`).
-   - Preserves `raw_ocr_text` separately from `normalized_text` and `edited_text`.
-3. **Egyptian Format Validation (`anpr/validator.py :: validate_plate_text`)**:
-   - Checks only verified Wikipedia / Egyptian Traffic Law (2008 & 2022) rules:
-     - Restricted 17-letter Arabic set: `أ ب ج د ر س ص ط ع ف ك ل م ن ه و ي` (with configurable `allow_bare_alef=True` warning note for `ا`).
-     - `egypt_cairo`: 3 digits + 3 allowed Arabic letters.
-     - `egypt_giza`: 4 digits + 2 allowed Arabic letters.
-     - `egypt_governorates`: 4 digits + 3 allowed Arabic letters.
-   - Emits `status` (`"valid"`, `"unknown"`, or `"invalid"`) and clear warnings without modifying recognized text.
+1. **Empirical CTC Output Direction & Box Ordering (`anpr/ocr_engine.py`)**:
+   - Probing `arabic_PP-OCRv5_rec_mobile.onnx` directly proved that its CTC decoder emits tokens in visual left-to-right image column order (`x=0` to `x=W`).
+   - Digit and Latin runs (`A-Z`, `0-9`, `٠-٩`) are already left-to-right; contiguous Arabic letter runs appear reversed visually (e.g., `'ج ب أ'` for logical `'أ ب ج'`).
+   - `visual_ltr_to_logical()` reverses only contiguous Arabic-letter segments and preserves Latin/digit runs verbatim without altering characters.
+   - Pure-Arabic DBNet boxes order Arabic letter boxes right-to-left (`-x1`) before digit boxes (`x1`); Latin and Mixed DBNet boxes sort top-to-bottom by row and left-to-right (`x1`) within each row.
+2. **Script Identification & Normalization (`anpr/normalizer.py :: identify_script`, `normalize_plate_text`)**:
+   - Classifies plate output explicitly as `ARABIC`, `LATIN`, `MIXED`, or `UNKNOWN`.
+   - Applies `unicodedata.normalize("NFC", text)` and strips diacritics/tatweel/BiDi formatting controls.
+   - Strips `"EGYPT"`/`"مصر"` banner tokens only when Arabic context is present (never wiping standalone English plates).
+   - Arabic script preserves Arabic-Indic display (`display_arabic_text = "أ ب ج ٤٥٢١"`) and Western canonical `normalized_text` (`"أ ب ج 4521"`); Latin and Mixed scripts preserve uppercase `A–Z`, Western `0–9`, internal hyphens `-`, and logical character order without converting digits to Arabic-Indic or substituting visually ambiguous characters (`O/0`, `I/1`, `B/8`, `S/5`, `Z/2`, `ح/ج`, `ت/ب`).
+3. **Script-Aware Format Validation (`anpr/validator.py :: validate_plate_text`)**:
+   - Profiles: `auto` (routes Arabic -> Egyptian rules; Latin/Mixed -> `"unverified"` generic check without rejection), `egypt_arabic` (Cairo `3+3`, Giza `4+2`, Governorates `4+3`, 17-letter set), `international_latin`, and `none`.
+   - Emits `status` (`"valid"`, `"unverified"`, `"unknown"`, or `"invalid"`) and warnings without ever altering OCR text.
 4. **Qt Bidirectional UI Rendering (`ui/pages/plate_recognition_page.py`)**:
-   - Both the large plate readout `QLabel` and the editable `QLineEdit` use `Qt.LayoutDirection.RightToLeft` with `AlignRight` and `"Tahoma"` font, allowing native Arabic typing, cursor navigation, and mixed Arabic/digit display.
-   - Per-character confidence chips wrap each token in Unicode LTR isolates (`\u2066...\u2069`) so `%` symbols do not jump visually across Arabic characters.
+   - Dynamically switches display/edit `QLabel` & `QLineEdit` direction between `RightToLeft` (Arabic plates + default empty state) and `LeftToRight` (English `LATIN` & `MIXED` plates), keeping copied text clean without extra BiDi control marks.
+   - Separates `Detection Status` (`DETECTED`, `FAILED`, `MANUAL_ROI`, `FULL_IMAGE_FALLBACK`), `Detection Confidence`, `OCR Confidence`, `Script` pill, `Recognition Status` (`RECOGNIZED`, `LOW_CONFIDENCE`, `ABSTAINED`, `UNREADABLE`), and `Validation Profile`.
 
 ---
 
@@ -152,26 +147,26 @@ If models are intentionally absent, the GUI displays `Models Missing` and an exp
 
 ## 7. Measured Evaluation & Performance Results
 
-### Controlled Synthetic Egyptian Plate Benchmark
+### Controlled Synthetic Bilingual Benchmarks (Arabic & English)
 
-> **Important Honesty Notice:** No authorized real-world street Egyptian license plate dataset exists inside this repository. All quantitative metrics below were measured by running the **real ONNX models** (`yolo-v9-t-384-license-plates-end2end.onnx`, `ch_PP-OCRv5_det_mobile.onnx`, `arabic_PP-OCRv5_rec_mobile.onnx`) on a controlled synthetic benchmark (`8` vehicle scenes, `9` Egyptian plates across clean, low-light, Gaussian noise, uneven illumination, and multi-vehicle conditions, generated via `anpr/evaluation.py`). These numbers verify end-to-end model execution, pipeline integration, and decoding correctness; they **do not** establish real-world street accuracy under heavy occlusion, glare, worn plates, or extreme perspective.
+> **Important Honesty Notice:** No authorized real-world street Arabic or English license plate dataset exists inside this repository. All quantitative metrics below were measured by running the **real ONNX models** (`yolo-v9-t-384-license-plates-end2end.onnx`, `ch_PP-OCRv5_det_mobile.onnx`, `arabic_PP-OCRv5_rec_mobile.onnx`) on controlled synthetic benchmarks generated via `anpr/evaluation.py`. Real-world accuracy under heavy glare, dirt, stylized fonts, or steep perspective remains **NOT VERIFIED**.
 
-- **Detection Precision**: `1.0000` (`9 TP / 9 predicted`)
-- **Detection Recall**: `1.0000` (`9 TP / 9 ground truth`)
-- **Mean Bounding-Box IoU**: `0.8220`
-- **Missed Plate Rate**: `0.0000` | **False Detection Rate**: `0.0000`
-- **Character Error Rate (CER)**: `0.0000` | **Character Accuracy**: `1.0000`
-- **Exact Plate Match Accuracy**: `1.0000` | **End-to-End Accuracy**: `1.0000`
-- **Tilted Synthetic Plate (`6°`) Fallback**: Automatic YOLOv9 detection missed the rotated synthetic bumper plate (`conf < 0.25`); **`recognize_manual_region()`** corrected the tilt (`affine deskew rotation`, `-5.4°`) and recognized the plate cleanly (`95.2%` OCR confidence).
+#### Synthetic Arabic Benchmark (`6` scenes, `7` plates: clean, low-light, Gaussian noise, uneven illumination, multi-vehicle)
+- **Detection Precision / Recall:** `1.0000` (`7/7`), Mean IoU: `0.8186`
+- **Character Error Rate (CER):** `0.0000` | **Exact Plate Match / End-to-End Accuracy:** `1.0000` (`7/7`)
+- **Mean End-to-End Latency:** `1347.7 ms` per scene
 
-### Measured Windows CPU Resource Usage
+#### Synthetic English Benchmark (`7` scenes, `8` plates: UK `BD51 SMR`, US `7TRJ244`, EU/Plain `M EV 332E` blur, `NYK-8492` low-light, `DXB A 45210` noise, `ABC 1234`, multi-vehicle)
+- **Detection Precision / Recall:** `1.0000` (`8/8`), Mean IoU: `0.7690`
+- **Character Error Rate (CER):** `0.0000` | **Exact Plate Match / End-to-End Accuracy:** `1.0000` (`8/8`)
+- **Script Identification (`LATIN`):** `8/8` | **Mean End-to-End Latency:** `1018.4 ms` per scene
 
-- **Cold ONNX Model Load Time**: `626.1 ms` total (`323.4 ms` YOLOv9 detector + `302.8 ms` PP-OCRv5 DBNet/Arabic Rec)
-- **Warm Mean Detection Latency**: `52.4 ms` per image
-- **Warm Mean OCR + Postprocess Latency**: `902.8 ms` per image (evaluates up to 4 preprocessing variants)
-- **Warm End-to-End Latency**: `955.7 ms` per image
-- **Process RSS RAM**: `63.90 MB` baseline -> `134.18 MB` with all 3 ONNX sessions loaded (`+70.28 MB` delta)
-- **CPU Utilization**: `349.4%` single-core equivalent during parallel ONNX Runtime CPU inference
+#### Synthetic Mixed-Script Crop (`DXB 4521 أ ب ج`)
+- **Recognized Logical Output:** `DXB 4521 أ ب ج` (`script_type="MIXED"`, `ocr_confidence=0.99412`, `1787.0 ms`)
+
+### Measured Windows CPU Initialization Time
+- **Cold YOLOv9 Detector Init:** `730.4 ms`
+- **Cold PP-OCRv5 DBNet + Bilingual Rec Init:** `1419.6 ms`
 
 ---
 
