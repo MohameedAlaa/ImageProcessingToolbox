@@ -88,9 +88,10 @@ Total model storage footprint: **19.66 MB** (`20,614,622` bytes).
 3. **Script-Aware Format Validation (`anpr/validator.py :: validate_plate_text`)**:
    - Profiles: `auto` (routes Arabic -> Egyptian rules; Latin/Mixed -> `"unverified"` generic check without rejection), `egypt_arabic` (Cairo `3+3`, Giza `4+2`, Governorates `4+3`, 17-letter set), `international_latin`, and `none`.
    - Emits `status` (`"valid"`, `"unverified"`, `"unknown"`, or `"invalid"`) and warnings without ever altering OCR text.
-4. **Qt Bidirectional UI Rendering (`ui/pages/plate_recognition_page.py`)**:
+4. **Qt Bidirectional & Responsive UI (`ui/pages/plate_recognition_page.py`, `ui/anpr/plate_canvas.py`)**:
    - Dynamically switches display/edit `QLabel` & `QLineEdit` direction between `RightToLeft` (Arabic plates + default empty state) and `LeftToRight` (English `LATIN` & `MIXED` plates), keeping copied text clean without extra BiDi control marks.
    - Separates `Detection Status` (`DETECTED`, `FAILED`, `MANUAL_ROI`, `FULL_IMAGE_FALLBACK`), `Detection Confidence`, `OCR Confidence`, `Script` pill, `Recognition Status` (`RECOGNIZED`, `LOW_CONFIDENCE`, `ABSTAINED`, `UNREADABLE`), and `Validation Profile`.
+   - Adapts cleanly across `1180×740`, `1366×768`, `1600×900`, `1703×900`, and `1920×1080` with `0 px` horizontal overflow: wraps toolbar/options rows cleanly, switches `main_splitter` between horizontal (`>= 820 px`) and vertical (`< 820 px`), elides long filenames (`ElideMiddle`), and wraps multi-line validation telemetry inside the right inspector.
 
 ---
 
