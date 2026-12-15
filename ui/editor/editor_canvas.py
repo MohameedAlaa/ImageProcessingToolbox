@@ -52,6 +52,8 @@ class EditorCanvas(QWidget):
     MIN_ZOOM: float = 0.10
     MAX_ZOOM: float = 8.00
     _HANDLE_RADIUS: float = 6.0
+    GRID_STEP_PX: int = 24
+    GRID_MAJOR_INTERVAL: int = 4
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -77,6 +79,7 @@ class EditorCanvas(QWidget):
 
         self._before_after: bool = False
         self._split_ratio: float = 0.5
+        self._grid_enabled: bool = True
 
         # Active mouse interaction tracking
         self._drag_kind: str | None = None
@@ -702,19 +705,59 @@ class EditorCanvas(QWidget):
             self.selection_changed.emit(self._selection)
             self.update()
 
+    def _draw_workspace_grid(self, painter: QPainter) -> None:
+        """Draw a subtle, evenly spaced workspace grid strictly behind the image."""
+        if not self._grid_enabled:
+            return
+        w = float(self.width())
+        h = float(self.height())
+        if w <= 0.0 or h <= 0.0:
+            return
+
+        step = float(self.GRID_STEP_PX)
+        major_every = max(1, int(self.GRID_MAJOR_INTERVAL))
+        cx = w * 0.5
+        cy = h * 0.5
+
+        minor_pen = QPen(QColor(38, 46, 64, 215), 1.0)
+        major_pen = QPen(QColor(58, 70, 96, 235), 1.0)
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+
+        min_kx = int(np.floor(-cx / step))
+        max_kx = int(np.ceil((w - cx) / step))
+        for k in range(min_kx, max_kx + 1):
+            x = cx + k * step
+            if 0.0 <= x <= w:
+                painter.setPen(major_pen if (k % major_every == 0) else minor_pen)
+                painter.drawLine(QPointF(x, 0.0), QPointF(x, h))
+
+        min_ky = int(np.floor(-cy / step))
+        max_ky = int(np.ceil((h - cy) / step))
+        for k in range(min_ky, max_ky + 1):
+            y = cy + k * step
+            if 0.0 <= y <= h:
+                painter.setPen(major_pen if (k % major_every == 0) else minor_pen)
+                painter.drawLine(QPointF(0.0, y), QPointF(w, y))
+
+        painter.restore()
+
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, self._zoom < 1.0)
-        painter.fillRect(self.rect(), QColor("#0A0C10"))
+        painter.fillRect(self.rect(), QColor(PALETTE["bg_well"]))
+        self._draw_workspace_grid(painter)
 
         if self._display_pixmap is None or self._img_w <= 0:
             return
 
         img_rect = self._image_draw_rect()
-        # Checkerboard transparency backdrop strictly under image bounds
+        # Opaque well + checkerboard transparency backdrop strictly under image bounds
         painter.save()
         painter.setClipRect(img_rect)
+        painter.fillRect(img_rect, QColor(PALETTE["bg_well"]))
         painter.drawTiledPixmap(img_rect, self._checker_tile)
         if self._before_after and self._original_pixmap is not None:
             split_x = img_rect.left() + img_rect.width() * self._split_ratio

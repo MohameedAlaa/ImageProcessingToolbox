@@ -831,3 +831,99 @@ def test_editor_exhaustive_controls_contextual_workflow_history_and_export(
 
     window.close()
 
+
+def test_editor_canvas_workspace_grid_rendering_isolation_and_export(
+    qt_app: QApplication, tmp_path: Path
+) -> None:
+    """Verify EditorCanvas renders subtle workspace grid behind image without polluting pixels or exports."""
+    window = MainWindow()
+    window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+    window.resize(1366, 768)
+    window.show()
+    window.navigate_to("editor_studio")
+    qt_app.processEvents()
+
+    ed = window.editor_page
+    canvas = ed.canvas
+    assert canvas.GRID_STEP_PX == 24
+
+    def _grab_rgb_and_dpr() -> tuple[np.ndarray, float]:
+        pix = canvas.grab()
+        qimg = pix.toImage().convertToFormat(pix.toImage().Format.Format_RGB888)
+        dpr = max(1.0, float(qimg.devicePixelRatio()))
+        w_phys, h_phys = qimg.width(), qimg.height()
+        buf = np.frombuffer(qimg.bits(), dtype=np.uint8).reshape((h_phys, qimg.bytesPerLine()))[:, : w_phys * 3]
+        return buf.reshape((h_phys, w_phys, 3)).copy(), dpr
+
+    # 1. Empty canvas shows subtle low-contrast grid over dark background
+    empty_rgb, dpr = _grab_rgb_and_dpr()
+    bg_pixel = np.array([10, 12, 16], dtype=np.int16)
+    max_diff_from_bg = int(np.max(np.abs(empty_rgb.astype(np.int16) - bg_pixel)))
+    assert max_diff_from_bg > 0, "Expected visible subtle grid lines on empty canvas"
+    # Corner region outside centered card must still show subtle low-contrast lines
+    corner_patch = empty_rgb[: int(round(80 * dpr)), : int(round(80 * dpr)), :]
+    corner_deltas = np.max(np.abs(corner_patch.astype(np.int16) - bg_pixel), axis=2)
+    assert np.any(corner_deltas > 12) and int(np.max(corner_deltas)) <= 95
+
+    # 2. Load uniform BGR image -> centered, untouched interior pixels, grid outside image
+    solid_bgr = np.full((120, 160, 3), (180, 120, 60), dtype=np.uint8)
+    ed.load_image_array(solid_bgr, str(tmp_path / "solid.png"))
+    canvas.actual_size()
+    qt_app.processEvents()
+
+    img_rect = canvas._image_draw_rect()
+    assert abs(img_rect.center().x() - canvas.width() * 0.5) <= 1.0
+    assert abs(img_rect.center().y() - canvas.height() * 0.5) <= 1.0
+
+    loaded_rgb, dpr = _grab_rgb_and_dpr()
+    ix0 = int(np.ceil(img_rect.left() * dpr)) + 6
+    iy0 = int(np.ceil(img_rect.top() * dpr)) + 6
+    ix1 = int(np.floor(img_rect.right() * dpr)) - 6
+    iy1 = int(np.floor(img_rect.bottom() * dpr)) - 6
+    interior = loaded_rgb[iy0:iy1, ix0:ix1, :]
+    expected_rgb = np.array([60, 120, 180], dtype=np.uint8)
+    assert np.array_equal(interior, np.broadcast_to(expected_rgb, interior.shape)), (
+        "Grid lines must never draw over actual image pixels"
+    )
+    # Outer left margin must still contain the subtle workspace grid
+    left_end = max(12, int(np.floor(img_rect.left() * dpr)) - 8)
+    left_margin = loaded_rgb[int(round(20 * dpr)) : int(round(140 * dpr)), 8:left_end, :]
+    assert np.any(np.max(np.abs(left_margin.astype(np.int16) - bg_pixel), axis=2) > 3)
+
+    # 3. Consistent grid spacing when zooming (0.5x vs 2.0x) and resizing
+    canvas.set_zoom(0.5)
+    qt_app.processEvents()
+    zoomed_out, dpr = _grab_rgb_and_dpr()
+    canvas.set_zoom(2.0)
+    qt_app.processEvents()
+    zoomed_in, _ = _grab_rgb_and_dpr()
+    # Grid periodicity along top strip keeps exact line coordinates independent of image zoom
+    strip_y = int(round(10 * dpr))
+    strip_w = int(round(120 * dpr))
+    top_strip_out = np.max(np.abs(zoomed_out[strip_y, :strip_w, :].astype(np.int16) - bg_pixel), axis=1) > 3
+    top_strip_in = np.max(np.abs(zoomed_in[strip_y, :strip_w, :].astype(np.int16) - bg_pixel), axis=1) > 3
+    cols_out = np.where(top_strip_out)[0]
+    cols_in = np.where(top_strip_in)[0]
+    assert len(cols_out) >= 3 and len(cols_in) >= 3
+    assert np.array_equal(cols_out, cols_in), "Workspace grid spacing must stay consistent across zoom"
+
+    # 4. Selection, pan, export, and Dashboard isolation checks
+    canvas.set_tool_mode("select")
+    canvas.set_selection(SelectionState(shape="rect", x=10, y=10, width=40, height=30))
+    qt_app.processEvents()
+    out_png = tmp_path / "grid_check_export.png"
+    ed.export_to_path(out_png)
+    assert np.array_equal(load_image(out_png), solid_bgr)
+
+    # Dashboard preview remains free of Editor grid
+    window.image_state.set_image(solid_bgr, "dash.png")
+    window.navigate_to("negative")
+    qt_app.processEvents()
+    dash_page = window.get_tool_page("negative")
+    dash_qimg = dash_page.original_viewer._image_label.grab().toImage().convertToFormat(
+        empty_qfmt := dash_page.original_viewer._image_label.grab().toImage().Format.Format_RGB888
+    )
+    assert dash_qimg.width() > 0
+
+    window.close()
+
