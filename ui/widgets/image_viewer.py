@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QFontMetrics, QMouseEvent, QPixmap, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QFrame,
@@ -46,6 +46,7 @@ class ImageViewer(QFrame):
         self._show_zoom_pill = show_zoom_pill
         self._compact_header = compact_header
         self._source_pixmap: QPixmap | None = None
+        self._base_meta_text: str = "—"
 
         root = QVBoxLayout(self)
         root.setContentsMargins(10, 8, 10, 10)
@@ -114,6 +115,7 @@ class ImageViewer(QFrame):
             QSizePolicy.Policy.Ignored,
             QSizePolicy.Policy.Ignored,
         )
+        self._image_label.installEventFilter(self)
         self._well_stack.addWidget(self._image_label)
         self._well_stack.setCurrentIndex(0)
 
@@ -148,14 +150,16 @@ class ImageViewer(QFrame):
         channels = 1 if image.ndim == 2 else image.shape[2]
         mode = "GRAY" if channels == 1 else ("RGBA" if channels == 4 else "RGB")
         full_meta = f"{cols}×{rows} · {mode}"
+        self._base_meta_text = f"{cols}×{rows}" if self._compact_header else full_meta
         self._meta_label.setToolTip(full_meta)
-        self._meta_label.setText(f"{cols}×{rows}" if self._compact_header else full_meta)
+        self._meta_label.setText(self._base_meta_text)
         self._well_stack.setCurrentIndex(1)
         self._update_scaled_pixmap()
 
     def clear(self) -> None:
         """Reset the viewer to its empty state."""
         self._source_pixmap = None
+        self._base_meta_text = "—"
         self._meta_label.setText("—")
         self._image_label.setPixmap(QPixmap())
         self._well_stack.setCurrentIndex(0)
@@ -205,6 +209,12 @@ class ImageViewer(QFrame):
             if mapped is not None:
                 self.pixel_clicked.emit(mapped[0], mapped[1])
         super().mousePressEvent(event)
+
+    def eventFilter(self, obj, event) -> bool:  # type: ignore[override]
+        if obj is self._image_label and event.type() == QEvent.Type.Resize:
+            if self._source_pixmap is not None:
+                self._update_scaled_pixmap()
+        return super().eventFilter(obj, event)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -261,11 +271,9 @@ class ImageViewer(QFrame):
         scaled.setDevicePixelRatio(dpr)
         self._image_label.setPixmap(scaled)
 
-        if self._meta_label.text() != "—":
-            parts = self._meta_label.text().split(" · ")
-            base_meta = " · ".join(parts[:2]) if len(parts) >= 2 else self._meta_label.text()
+        if self._base_meta_text != "—":
             if self._show_zoom_pill:
                 pct = max(1, int(round((scaled.deviceIndependentSize().width() / max(1, src_w)) * 100.0)))
-                self._meta_label.setText(f"{base_meta} · {pct}%")
-            elif base_meta != self._meta_label.text():
-                self._meta_label.setText(base_meta)
+                self._meta_label.setText(f"{self._base_meta_text} · {pct}%")
+            else:
+                self._meta_label.setText(self._base_meta_text)

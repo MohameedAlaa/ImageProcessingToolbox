@@ -106,7 +106,12 @@ class HistogramCanvas(QFrame):
 
         ax3 = self._figure.add_subplot(1, 3, 3)
         ax3.bar(bins, stretched_hist, width=1.0, color=PALETTE["accent_secondary"], alpha=0.90)
-        self._style_axis(ax3, f"Stretched (L={levels})")
+        self._style_axis(ax3, "Stretched")
+        for ax in (ax1, ax2, ax3):
+            ax.title.set_fontsize(8.5)
+        ax1.set_title("Input", color=PALETTE["text_primary"], fontsize=8.5, fontweight="bold", pad=6)
+        ax2.set_title(f"s(r) (L={levels})", color=PALETTE["text_primary"], fontsize=8.5, fontweight="bold", pad=6)
+        ax3.set_title("Stretched", color=PALETTE["text_primary"], fontsize=8.5, fontweight="bold", pad=6)
 
         self._canvas.draw_idle()
 

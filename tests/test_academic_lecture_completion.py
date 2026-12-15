@@ -393,3 +393,125 @@ def test_w12_pdf_page5_huffman_exact_example_and_corruption() -> None:
     )
     assert ext["rmse"] > 0.0
     assert math.isfinite(ext["psnr"])
+
+
+# ---------------------------------------------------------------------------
+# UI / Visual QA Regression: Status Bar Sync, Inspector Fit, Preview Scaling
+# ---------------------------------------------------------------------------
+def test_status_bar_sync_across_tool_and_workspace_switches() -> None:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from core.sample_images import create_rgb_test_image
+    from ui.main_window import MainWindow
+
+    _app = QApplication.instance() or QApplication([])
+    win = MainWindow()
+    try:
+        img = create_rgb_test_image()
+        win.image_state.set_image(img, "sample.png")
+        win.editor_page.load_image_array(img, "editor.png")
+
+        # Initial run + switch from Histogram Equalization -> Sobel Gradient Pipeline
+        win.navigate_to("histogram_equalization")
+        _app.processEvents()
+        assert "Histogram Equalization" in win.statusBar().currentMessage()
+
+        win.navigate_to("sobel_gradient_pipeline")
+        _app.processEvents()
+        assert "Sobel Gradient Pipeline" in win.statusBar().currentMessage()
+        assert "Histogram Equalization" not in win.statusBar().currentMessage()
+
+        # Revisit Histogram Equalization, then revisit cached Sobel Gradient Pipeline
+        win.navigate_to("histogram_equalization")
+        _app.processEvents()
+        assert "Histogram Equalization" in win.statusBar().currentMessage()
+
+        win.navigate_to("sobel_gradient_pipeline")
+        _app.processEvents()
+        msg = win.statusBar().currentMessage()
+        assert "Sobel Gradient Pipeline" in msg
+        assert "Histogram Equalization" not in msg
+
+        # Switch to Manual mode and revisit a fresh page -> status must update to Ready (manual)
+        win.image_state.set_auto_run_enabled(False)
+        win.navigate_to("contrast_stretching")
+        _app.processEvents()
+        assert "Contrast Stretching" in win.statusBar().currentMessage()
+        assert "Sobel" not in win.statusBar().currentMessage()
+
+        # Switch across top-level workspaces -> status must update immediately
+        win.navigate_to("dashboard")
+        _app.processEvents()
+        assert win.statusBar().currentMessage().startswith("Dashboard")
+
+        win.navigate_to("editor_studio")
+        _app.processEvents()
+        assert win.statusBar().currentMessage().startswith("Editor Studio")
+    finally:
+        win.close()
+
+
+def test_inspector_controls_fit_without_horizontal_overflow_and_preview_scaled() -> None:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QScrollArea
+    from core.sample_images import create_rgb_test_image
+    from ui.main_window import MainWindow
+
+    _app = QApplication.instance() or QApplication([])
+    win = MainWindow()
+    win.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+    try:
+        win.resize(1180, 740)
+        win.show()
+        img = create_rgb_test_image()
+        win.image_state.set_image(img, "sample.png")
+        win.editor_page.load_image_array(img, "editor.png")
+
+        # 1. Sobel Gradient Pipeline in Dashboard (minimum 1180x740 resolution)
+        win.navigate_to("sobel_gradient_pipeline")
+        sobel_page = win.get_tool_page("sobel_gradient_pipeline")
+        sobel_page.run_operation()
+        _app.processEvents()
+
+        scroll = sobel_page.inspector_tabs.widget(0)
+        assert isinstance(scroll, QScrollArea)
+        vp_w = scroll.viewport().width()
+        for w in (
+            sobel_page.stage_combo,
+            sobel_page.threshold_spin,
+            sobel_page.threshold_slider,
+            sobel_page._stats_label,
+        ):
+            right_in_vp = w.mapTo(scroll.viewport(), w.rect().topRight()).x()
+            assert right_in_vp <= vp_w + 2, f"{w} overflowed Inspector viewport ({right_in_vp} > {vp_w})"
+
+        # Preview area gets dominant stretch over stage tabs & single zoom readout (no duplicate %)
+        assert sobel_page.comparison_canvas.height() >= sobel_page.stage_tabs.height() - 10
+        assert sobel_page.stage_tabs.tabText(0) == "Gx && Gy Derivatives"
+        assert sobel_page.stage_tabs.tabText(1) == "Magnitude && Thresholded"
+        assert sobel_page.original_viewer._meta_label.text().count("%") <= 1
+        assert sobel_page.processed_viewer._meta_label.text().count("%") <= 1
+
+        # 2. Huffman Compression in Dashboard at 1180x740
+        win.navigate_to("huffman_compression")
+        huff_page = win.get_tool_page("huffman_compression")
+        huff_page.run_operation()
+        _app.processEvents()
+        h_scroll = huff_page.inspector_tabs.widget(0)
+        assert isinstance(h_scroll, QScrollArea)
+        h_vp_w = h_scroll.viewport().width()
+        for w in (huff_page.mode_combo, huff_page.lecture_btn, huff_page._metrics_label):
+            right_in_vp = w.mapTo(h_scroll.viewport(), w.rect().topRight()).x()
+            assert right_in_vp <= h_vp_w + 2
+
+        # 3. Sobel Gradient Pipeline inside Editor Studio Right Inspector
+        win.navigate_to("editor_op:sobel_gradient_pipeline")
+        _app.processEvents()
+        ed_sobel = win.editor_page.get_editor_tool_page("sobel_gradient_pipeline")
+        ed_scroll = ed_sobel.inspector_tabs.widget(0)
+        assert isinstance(ed_scroll, QScrollArea)
+        ed_vp_w = ed_scroll.viewport().width()
+        for w in (ed_sobel.stage_combo, ed_sobel.threshold_spin, ed_sobel.threshold_slider):
+            right_in_vp = w.mapTo(ed_scroll.viewport(), w.rect().topRight()).x()
+            assert right_in_vp <= ed_vp_w + 2
+    finally:
+        win.close()

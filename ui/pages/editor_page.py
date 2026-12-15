@@ -920,7 +920,7 @@ class EditorStudioPage(QWidget):
         if stage_widgets:
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
-            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
             inner = QWidget()
             inner.setMinimumWidth(0)
             i_lay = QVBoxLayout(inner)
@@ -2749,6 +2749,7 @@ class EditorStudioPage(QWidget):
             if self.document.has_image():
                 self.inspector_stack.setCurrentIndex(2)
             self._sync_op_compatibility_ui()
+            self.status_message.emit(f"Editor Studio — {get_editor_operation(self._current_tool_id).title}")
             page.on_page_activated()
             if page.has_result():
                 self._on_classic_page_result_changed(page.tool_id, True)
@@ -2768,10 +2769,28 @@ class EditorStudioPage(QWidget):
                 self.inspector_tabs.setCurrentIndex(_TAB_ADJUST)
             elif key == "history" and switch_tab:
                 self.inspector_tabs.setCurrentIndex(_TAB_HISTORY)
+            self.emit_current_status()
 
         self._sync_external_nav_highlight()
         self._sync_status_strip()
         self.active_tool_changed.emit(key)
+
+    def emit_current_status(self) -> None:
+        """Broadcast the active Editor Studio context to the MainWindow status bar."""
+        if not self.document.has_image():
+            self.status_message.emit("Editor Studio — Open an image to start editing")
+            return
+        if self.document.has_preview():
+            self.status_message.emit(
+                f"Editor Studio — Previewing: {self.document.preview_label} (uncommitted)"
+            )
+            return
+        if self._active_rail_tool == "ops":
+            op_title = get_editor_operation(self._current_tool_id).title
+            self.status_message.emit(f"Editor Studio — {op_title}")
+            return
+        tool_name = _TOOL_LABELS.get(self._active_rail_tool, self._active_rail_tool).split(" (")[0]
+        self.status_message.emit(f"Editor Studio — {tool_name}")
 
     def _on_left_tool_selected(self, key: str, *, switch_tab: bool = True) -> None:
         self.select_tool(key, switch_tab=switch_tab)

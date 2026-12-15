@@ -101,15 +101,15 @@ class BaseToolPage(QWidget):
         container.setMinimumWidth(0)
         scroll.setWidget(container)
         self._root = QVBoxLayout(container)
-        self._root.setContentsMargins(16, 12, 16, 14)
-        self._root.setSpacing(10)
+        self._root.setContentsMargins(14, 10, 14, 10)
+        self._root.setSpacing(8)
 
         # ---- Top Tool Action Strip ----
         toolbar = QFrame()
         toolbar.setObjectName("ToolToolbar")
         toolbar.setStyleSheet("QFrame#ToolToolbar { border-radius: 10px; border: 1px solid #242B3A; }")
         header_row = QHBoxLayout(toolbar)
-        header_row.setContentsMargins(12, 10, 12, 10)
+        header_row.setContentsMargins(12, 8, 12, 8)
         header_row.setSpacing(8)
 
         title_col = QVBoxLayout()
@@ -223,7 +223,7 @@ class BaseToolPage(QWidget):
         # GUI STAGE 6: Build Docked Right Contextual Inspector (Parameters / Academic / Diagnostics).
         self.inspector_panel = QFrame()
         self.inspector_panel.setObjectName("InspectorPanel")
-        self.inspector_panel.setMinimumWidth(308)
+        self.inspector_panel.setMinimumWidth(332)
         inspector_outer = QVBoxLayout(self.inspector_panel)
         inspector_outer.setContentsMargins(0, 0, 0, 0)
         inspector_outer.setSpacing(0)
@@ -236,7 +236,7 @@ class BaseToolPage(QWidget):
         # Tab 0: Parameters & Kernels
         params_scroll = QScrollArea()
         params_scroll.setWidgetResizable(True)
-        params_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        params_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.controls_card = QFrame()
         self.controls_card.setObjectName("ControlCard")
         self.controls_card.setStyleSheet(
@@ -244,8 +244,8 @@ class BaseToolPage(QWidget):
         )
         self.controls_card.setMinimumWidth(0)
         self.controls_layout = QVBoxLayout(self.controls_card)
-        self.controls_layout.setContentsMargins(12, 12, 12, 12)
-        self.controls_layout.setSpacing(10)
+        self.controls_layout.setContentsMargins(10, 10, 10, 10)
+        self.controls_layout.setSpacing(8)
 
         ctrl_title = QLabel("Operation Controls")
         ctrl_title.setObjectName("SectionTitle")
@@ -267,7 +267,7 @@ class BaseToolPage(QWidget):
         # Tab 1: Academic Concept & Formula
         academic_scroll = QScrollArea()
         academic_scroll.setWidgetResizable(True)
-        academic_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        academic_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.academic_panel = AcademicPanel(
             overview=academic_info["overview"],
             concept=academic_info["concept"],
@@ -286,8 +286,9 @@ class BaseToolPage(QWidget):
         # Tab 2: Live Contextual Diagnostics
         diag_scroll = QScrollArea()
         diag_scroll.setWidgetResizable(True)
-        diag_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        diag_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         diag_widget = QWidget()
+        diag_widget.setMinimumWidth(0)
         diag_widget.setStyleSheet("background-color: transparent;")
         self._diag_layout = QVBoxLayout(diag_widget)
         self._diag_layout.setContentsMargins(12, 12, 12, 12)
@@ -310,7 +311,7 @@ class BaseToolPage(QWidget):
         self.workspace_splitter.addWidget(self.inspector_panel)
         self.workspace_splitter.setStretchFactor(0, 7)
         self.workspace_splitter.setStretchFactor(1, 3)
-        self.workspace_splitter.setSizes([690, 315])
+        self.workspace_splitter.setSizes([720, 340])
 
         self._root.addWidget(self.workspace_splitter, stretch=1)
 
@@ -344,6 +345,8 @@ class BaseToolPage(QWidget):
             if self._image_state.has_image() and not self._has_cached_output():
                 self.comparison_canvas.set_status_text("Ready (Manual)")
                 self._refresh_diagnostics("Ready for manual execution", include_subclass=False)
+                if self._is_active_page:
+                    self.status_message.emit(f"{self.title} — Ready (manual)")
         elif self._is_active_page and self._image_state.has_image():
             self.on_page_activated()
 
@@ -454,6 +457,8 @@ class BaseToolPage(QWidget):
             self.comparison_canvas.set_status_text("No image loaded")
             self._refresh_diagnostics("Waiting for image")
             self._sync_button_states()
+            if self._is_active_page:
+                self.status_message.emit(f"{self.title} — No image loaded")
             return
         r, c = image.shape[:2]
         self.comparison_canvas.set_status_text(
@@ -461,21 +466,37 @@ class BaseToolPage(QWidget):
         )
         self._refresh_diagnostics("Ready to run")
         self._sync_button_states()
+        if self._is_active_page:
+            mode_txt = "ready" if self._image_state.auto_run_enabled else "ready (manual)"
+            self.status_message.emit(f"{self.title} ({mode_txt}) · {c} × {r}")
 
     def on_page_activated(self) -> None:
         """Invoked when user navigates onto this tool page; reuses valid cache or runs once."""
         self._is_active_page = True
         self._flush_pending_image_change()
         if not self._image_state.has_image():
+            self.status_message.emit(f"{self.title} — No image loaded")
             return
         if self.is_cache_valid():
+            timing = (
+                f" in {self._last_elapsed_ms:.1f} ms"
+                if self._last_elapsed_ms is not None
+                else ""
+            )
             if self._image_state.auto_run_enabled:
                 self.comparison_canvas.set_status_text("Cached · Auto Applied")
                 self._refresh_diagnostics("Cached result reused")
+                self.status_message.emit(f"{self.title} (cached · auto applied){timing}")
+            else:
+                self.comparison_canvas.set_status_text("Cached · Manual")
+                self._refresh_diagnostics("Cached result reused")
+                self.status_message.emit(f"{self.title} (cached · manual){timing}")
             self._sync_button_states()
             return
         if self._image_state.auto_run_enabled and self.has_valid_parameters():
             self.run_operation(auto=True)
+        elif not self._image_state.auto_run_enabled:
+            self.status_message.emit(f"{self.title} — Ready (manual)")
 
     def on_page_deactivated(self) -> None:
         """Invoked when navigating away; cancels pending debounced runs while preserving cache."""

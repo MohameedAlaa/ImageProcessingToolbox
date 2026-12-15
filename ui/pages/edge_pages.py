@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QSizePolicy,
     QSlider,
     QSpinBox,
     QTabWidget,
@@ -69,6 +70,9 @@ class _SingleEdgeBasePage(BaseToolPage):
 
         self.controls_layout.addWidget(QLabel("Visualization Mode:"))
         self.vis_combo = QComboBox()
+        self.vis_combo.setMinimumWidth(0)
+        self.vis_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.vis_combo.setMinimumContentsLength(12)
         self.vis_combo.addItem("Magnitude |Response| (Recommended)", "magnitude")
         self.vis_combo.addItem("Signed Normalized (Min–Max)", "signed")
         self.vis_combo.currentIndexChanged.connect(self._on_vis_changed)
@@ -299,13 +303,21 @@ class SobelGradientPipelinePage(BaseToolPage):
 
         ctrl_card = QFrame()
         ctrl_card.setObjectName("MatrixCell")
+        ctrl_card.setMinimumWidth(0)
         ctrl_lay = QVBoxLayout(ctrl_card)
-        ctrl_lay.setContentsMargins(10, 8, 10, 8)
+        ctrl_lay.setContentsMargins(8, 8, 8, 8)
         ctrl_lay.setSpacing(6)
 
         stage_row = QHBoxLayout()
-        stage_row.addWidget(QLabel("Primary Output:"))
+        stage_row.setSpacing(6)
+        stage_lbl = QLabel("Primary Output:")
+        stage_lbl.setMinimumWidth(0)
+        stage_row.addWidget(stage_lbl)
         self.stage_combo = QComboBox()
+        self.stage_combo.setMinimumWidth(0)
+        self.stage_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.stage_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.stage_combo.setMinimumContentsLength(10)
         self.stage_combo.addItem("6. Thresholded Binary", "thresholded")
         self.stage_combo.addItem("5. Normalized Magnitude", "normalized")
         self.stage_combo.addItem("2. Gx (Vertical Sobel)", "gx")
@@ -314,15 +326,21 @@ class SobelGradientPipelinePage(BaseToolPage):
         ctrl_lay.addLayout(stage_row)
 
         t_row = QHBoxLayout()
-        t_row.addWidget(QLabel("Binary Threshold (T):"))
+        t_row.setSpacing(6)
+        t_lbl = QLabel("Binary Threshold (T):")
+        t_lbl.setMinimumWidth(0)
+        t_row.addWidget(t_lbl)
         t_row.addStretch(1)
         self.threshold_spin = QSpinBox()
+        self.threshold_spin.setMinimumWidth(0)
+        self.threshold_spin.setMaximumWidth(86)
         self.threshold_spin.setRange(0, 255)
         self.threshold_spin.setValue(sobel_gradient_pipeline.DEFAULT_THRESHOLD)
         t_row.addWidget(self.threshold_spin)
         ctrl_lay.addLayout(t_row)
 
         self.threshold_slider = QSlider(Qt.Orientation.Horizontal)
+        self.threshold_slider.setMinimumWidth(0)
         self.threshold_slider.setRange(0, 255)
         self.threshold_slider.setValue(sobel_gradient_pipeline.DEFAULT_THRESHOLD)
         ctrl_lay.addWidget(self.threshold_slider)
@@ -332,31 +350,37 @@ class SobelGradientPipelinePage(BaseToolPage):
         self._stats_label = QLabel("Run operation to inspect signed CV_32F Gx/Gy ranges and all 6 stages.")
         self._stats_label.setObjectName("MonoValue")
         self._stats_label.setWordWrap(True)
+        self._stats_label.setMinimumWidth(0)
+        self._stats_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.controls_layout.addWidget(self._stats_label)
         self.controls_layout.addStretch(1)
 
+        self.comparison_canvas.setMinimumHeight(235)
         self.stage_tabs = QTabWidget()
         self.stage_tabs.setObjectName("InspectorTabs")
-        self.stage_tabs.setMinimumHeight(190)
+        self.stage_tabs.setMinimumHeight(180)
 
         gx_gy_tab = QWidget()
         gx_gy_lay = QHBoxLayout(gx_gy_tab)
         gx_gy_lay.setContentsMargins(0, 8, 0, 0)
+        gx_gy_lay.setSpacing(10)
         self.gx_viewer = ImageViewer("2. Gx (|Vertical Sobel|)", "Gx response", show_zoom_pill=False, compact_header=True)
         self.gy_viewer = ImageViewer("3. Gy (|Horizontal Sobel|)", "Gy response", show_zoom_pill=False, compact_header=True)
         gx_gy_lay.addWidget(self.gx_viewer, stretch=1)
         gx_gy_lay.addWidget(self.gy_viewer, stretch=1)
-        self.stage_tabs.addTab(gx_gy_tab, "Gx & Gy Derivatives")
+        self.stage_tabs.addTab(gx_gy_tab, "Gx && Gy Derivatives")
 
         mag_bin_tab = QWidget()
         mag_bin_lay = QHBoxLayout(mag_bin_tab)
         mag_bin_lay.setContentsMargins(0, 8, 0, 0)
+        mag_bin_lay.setSpacing(10)
         self.norm_viewer = ImageViewer("4–5. Normalized sqrt(Gx²+Gy²)", "Normalized magnitude", show_zoom_pill=False, compact_header=True)
         self.bin_viewer = ImageViewer("6. Thresholded Binary", "Binary edges", show_zoom_pill=False, compact_header=True)
         mag_bin_lay.addWidget(self.norm_viewer, stretch=1)
         mag_bin_lay.addWidget(self.bin_viewer, stretch=1)
-        self.stage_tabs.addTab(mag_bin_tab, "Magnitude & Thresholded")
+        self.stage_tabs.addTab(mag_bin_tab, "Magnitude && Thresholded")
 
+        self.visual_layout.setStretchFactor(self.comparison_canvas, 3)
         self.visual_layout.addWidget(self.stage_tabs, stretch=2)
 
         self.stage_combo.currentIndexChanged.connect(lambda _i: self.schedule_auto_run(10))

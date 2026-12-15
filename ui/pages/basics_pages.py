@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -406,13 +407,17 @@ class ConnectivityAnalysisPage(BaseToolPage):
         # Connectivity & V-set controls
         cfg_card = QFrame()
         cfg_card.setObjectName("MatrixCell")
+        cfg_card.setMinimumWidth(0)
         cfg_lay = QVBoxLayout(cfg_card)
-        cfg_lay.setContentsMargins(10, 8, 10, 8)
+        cfg_lay.setContentsMargins(8, 8, 8, 8)
         cfg_lay.setSpacing(6)
 
         conn_row = QHBoxLayout()
         conn_row.addWidget(QLabel("Connectivity:"))
         self.conn_combo = QComboBox()
+        self.conn_combo.setMinimumWidth(0)
+        self.conn_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.conn_combo.setMinimumContentsLength(10)
         self.conn_combo.addItem("4-Connectivity (Lecture Default)", "4")
         self.conn_combo.addItem("8-Connectivity", "8")
         self.conn_combo.addItem("m-Connectivity", "m")
@@ -462,7 +467,9 @@ class ConnectivityAnalysisPage(BaseToolPage):
         self.m_path_check.setChecked(False)
         cfg_lay.addWidget(self.m_path_check)
 
-        self.lecture_preset_btn = QPushButton("Verify Lecture W5 Example (5×8, V={26..89})")
+        self.lecture_preset_btn = QPushButton("Verify W5 Example (5×8, V={26..89})")
+        self.lecture_preset_btn.setToolTip("Verify Lecture W5 Example (5×8, V={26..89})")
+        self.lecture_preset_btn.setMinimumWidth(0)
         self.lecture_preset_btn.clicked.connect(self._show_lecture_example)
         cfg_lay.addWidget(self.lecture_preset_btn)
 
@@ -471,6 +478,8 @@ class ConnectivityAnalysisPage(BaseToolPage):
         self._summary_label = QLabel("Run operation to compute CCL, distances, adjacency, and m-path.")
         self._summary_label.setObjectName("MonoValue")
         self._summary_label.setWordWrap(True)
+        self._summary_label.setMinimumWidth(0)
+        self._summary_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.controls_layout.addWidget(self._summary_label)
         self.controls_layout.addStretch(1)
 

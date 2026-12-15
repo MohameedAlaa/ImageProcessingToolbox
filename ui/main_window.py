@@ -1276,11 +1276,18 @@ class MainWindow(QMainWindow):
         elif page_key == "editor_studio":
             self.editor_page._sync_external_nav_highlight()
 
-        # STEP 3: Update header breadcrumb, contextual Export button, and Auto Run lifecycle.
+        # STEP 3: Update header breadcrumb, contextual Export button, StatusBar, and Auto Run lifecycle.
         self._update_breadcrumb_for_key(page_key)
 
         if page_key in self._tool_pages:
             self._tool_pages[page_key].on_page_activated()
+        elif page_key == "dashboard":
+            self.statusBar().showMessage("Dashboard — Overview")
+        elif page_key == "editor_studio":
+            if editor_op_target is None and editor_tool_target is None:
+                self.editor_page.emit_current_status()
+        elif page_key in _APPLIED_AI_BY_KEY:
+            self.statusBar().showMessage(f"{_APPLIED_AI_BY_KEY[page_key].title} — Ready")
         self._sync_header_actions()
         self._refresh_header_status_pill()
 
