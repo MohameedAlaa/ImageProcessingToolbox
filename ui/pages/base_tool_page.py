@@ -79,6 +79,7 @@ class BaseToolPage(QWidget):
         # Per-tool Auto Run & result cache state (keyed by image revision, mode, tool, params)
         self._is_active_page: bool = False
         self._editor_mode: bool = False
+        self._editor_stage_widgets: list[QWidget] = []
         self._image_dirty: bool = self._image_state.has_image()
         self._last_cache_key: tuple[object, ...] | None = None
         self._execution_count: int = 0
@@ -346,13 +347,34 @@ class BaseToolPage(QWidget):
         elif self._is_active_page and self._image_state.has_image():
             self.on_page_activated()
 
-    def configure_for_editor(self, *, on_open_image=None) -> None:
-        """Adapt this BaseToolPage for embedded Editor Studio execution against an isolated ImageState."""
+    def configure_for_editor(self, *, on_open_image=None) -> list[QWidget]:
+        """Adapt this BaseToolPage for single-canvas Editor Studio hosting against an isolated ImageState.
+
+        Returns any operation-specific intermediate stage widgets (e.g. Binary Input,
+        DFT spectra, Histogram plots) detached from ``visual_layout`` so Editor Studio
+        can host them on demand in the Right Inspector without splitting the central canvas.
+        """
         self._editor_mode = True
         self.open_in_editor_btn.hide()
         self.save_btn.hide()
         if on_open_image is not None:
             self.upload_requested.connect(on_open_image)
+        if not self._editor_stage_widgets:
+            extracted: list[QWidget] = []
+            # visual_layout index 0 is comparison_canvas; any later widgets are intermediate stages
+            while self.visual_layout.count() > 1:
+                item = self.visual_layout.takeAt(1)
+                w = item.widget() if item is not None else None
+                if w is not None:
+                    w.setParent(None)
+                    extracted.append(w)
+            self._editor_stage_widgets = extracted
+        return list(self._editor_stage_widgets)
+
+    @property
+    def editor_stage_widgets(self) -> list[QWidget]:
+        """Intermediate visualization widgets detached for on-demand Editor Inspector display."""
+        return list(self._editor_stage_widgets)
 
     def set_inspector_visible(self, visible: bool) -> None:
         """Show or collapse the right-hand contextual Inspector panel."""

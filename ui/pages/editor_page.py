@@ -453,10 +453,13 @@ class EditorStudioPage(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.document = EditorDocument()
-        # Isolated ImageState feeding Editor's embedded 33 Dashboard tool pages (never touches Dashboard ImageState).
+        # Isolated ImageState feeding Editor's 33 Dashboard tool pages (never touches Dashboard ImageState).
         self._op_image_state = ImageState(self)
         self._editor_tool_pages: dict[str, BaseToolPage] = {}
+        self._editor_stage_containers: dict[str, QWidget] = {}
         self._active_classic_page: BaseToolPage | None = None
+        self._classic_page_container = QWidget(self)
+        self._classic_page_container.hide()
         self._synced_doc_revision: int = -1
         self._syncing_classic_preview: bool = False
         self._dft_cache = DFTCacheSlot()
@@ -543,13 +546,7 @@ class EditorStudioPage(QWidget):
         self.workspace_splitter.setStretchFactor(1, 3)
         self.workspace_splitter.setSizes([680, 340])
 
-        self.mode_stack = QStackedWidget()
-        self.mode_stack.addWidget(self.workspace_splitter)
-        self.classic_workspace = self._build_classic_workspace()
-        self.mode_stack.addWidget(self.classic_workspace)
-        self.mode_stack.setCurrentIndex(0)
-
-        root.addWidget(self.mode_stack, stretch=1)
+        root.addWidget(self.workspace_splitter, stretch=1)
 
         self._register_editor_shortcuts()
         self._sync_ui_state()
@@ -582,8 +579,8 @@ class EditorStudioPage(QWidget):
         bar.setObjectName("ToolToolbar")
         bar.setFixedHeight(48)
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(10, 6, 10, 6)
-        layout.setSpacing(5)
+        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setSpacing(4)
 
         def _mk_btn(
             text: str,
@@ -622,7 +619,7 @@ class EditorStudioPage(QWidget):
         self.btn_redo.clicked.connect(self.redo)
         layout.addWidget(self.btn_redo)
 
-        self.btn_reset = _mk_btn("Reset All", "reset", "Reset entire working image back to original uploaded image")
+        self.btn_reset = _mk_btn("Reset", "reset", "Reset entire working image back to original uploaded image")
         self.btn_reset.clicked.connect(self.reset_all)
         layout.addWidget(self.btn_reset)
 
@@ -646,7 +643,7 @@ class EditorStudioPage(QWidget):
 
         self.zoom_label = QLabel("100%")
         self.zoom_label.setObjectName("StatusPill")
-        self.zoom_label.setFixedWidth(48)
+        self.zoom_label.setFixedWidth(50)
         self.zoom_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.zoom_label)
 
@@ -675,7 +672,7 @@ class EditorStudioPage(QWidget):
 
         # Handoff & Export group
         self.btn_send_to_toolbox = _mk_btn(
-            "Send to Toolbox",
+            "To Toolbox",
             "send",
             "Copy current edited image into Image Processing Toolbox",
         )
@@ -747,8 +744,6 @@ class EditorStudioPage(QWidget):
     def set_inspector_visible(self, visible: bool) -> None:
         """Show or collapse the right contextual Inspector while recovering canvas space."""
         self.inspector_panel.setVisible(visible)
-        if self._active_classic_page is not None:
-            self._active_classic_page.set_inspector_visible(visible)
         if hasattr(self, "btn_toggle_inspector"):
             self.btn_toggle_inspector.blockSignals(True)
             self.btn_toggle_inspector.setChecked(visible)
@@ -758,25 +753,65 @@ class EditorStudioPage(QWidget):
             insp_w = max(336, int(total_w * 0.34))
             self.workspace_splitter.setSizes([max(300, total_w - insp_w), insp_w])
 
-    def _build_classic_workspace(self) -> QWidget:
-        """Build the embedded 33-operation Dashboard-parity workspace bound to Editor's isolated ImageState."""
-        wrap = QWidget()
-        v_lay = QVBoxLayout(wrap)
+    def _build_classic_inspector_host(self) -> QWidget:
+        """Build the Right Inspector host for all 33 Dashboard-parity Classic Processing operations.
+
+        Keeps the Editor center as ONE single interactive EditorCanvas while hosting the
+        authentic Dashboard Parameters / Academic / Diagnostics tabs and on-demand intermediate
+        stage visualizations (Binary Input, DFT spectra, Histograms) inside the Right Inspector.
+        """
+        host = QWidget()
+        v_lay = QVBoxLayout(host)
         v_lay.setContentsMargins(0, 0, 0, 0)
-        v_lay.setSpacing(0)
+        v_lay.setSpacing(6)
 
-        # Compact Editor Commit & Processing Scope Bar above the embedded Dashboard BaseToolPage
-        bar = QFrame()
-        bar.setObjectName("WorkflowBar")
-        b_lay = QHBoxLayout(bar)
-        b_lay.setContentsMargins(12, 6, 12, 6)
-        b_lay.setSpacing(10)
+        # Compact Operation Header + Commit & Scope Controls
+        hdr = QFrame()
+        hdr.setObjectName("MatrixCell")
+        h_lay = QVBoxLayout(hdr)
+        h_lay.setContentsMargins(10, 8, 10, 8)
+        h_lay.setSpacing(6)
 
-        tag = QLabel("EDITOR PROCESSING")
-        tag.setObjectName("CategoryHeader")
-        tag.setStyleSheet("padding: 0px;")
-        b_lay.addWidget(tag)
+        self.classic_op_title_label = QLabel("Classic Operation")
+        self.classic_op_title_label.setObjectName("SectionTitle")
+        self.classic_op_title_label.setWordWrap(True)
+        self.classic_op_title_label.setMinimumWidth(0)
+        h_lay.addWidget(self.classic_op_title_label)
 
+        self.classic_op_source_pill = QLabel("")
+        self.classic_op_source_pill.setObjectName("SourcePill")
+        self.classic_op_source_pill.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        h_lay.addWidget(self.classic_op_source_pill)
+
+        run_row = QHBoxLayout()
+        run_row.setSpacing(6)
+        self.classic_auto_run_chk = QCheckBox("Auto Preview")
+        self.classic_auto_run_chk.setChecked(self._op_image_state.auto_run_enabled)
+        self.classic_auto_run_chk.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.classic_auto_run_chk.toggled.connect(self._op_image_state.set_auto_run_enabled)
+        self._op_image_state.auto_run_changed.connect(self._on_op_auto_run_synced)
+        run_row.addWidget(self.classic_auto_run_chk)
+        run_row.addStretch(1)
+
+        self.btn_classic_recalc = QPushButton("Run")
+        self.btn_classic_recalc.setProperty("variant", "compact")
+        self.btn_classic_recalc.setIcon(make_icon("play", PALETTE["text_primary"], 12))
+        self.btn_classic_recalc.setToolTip("Recalculate preview on the central canvas (F5)")
+        self.btn_classic_recalc.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_classic_recalc.clicked.connect(self._on_classic_recalc_clicked)
+        run_row.addWidget(self.btn_classic_recalc)
+
+        self.btn_classic_reset = QPushButton("Reset")
+        self.btn_classic_reset.setProperty("variant", "compact")
+        self.btn_classic_reset.setIcon(make_icon("reset", PALETTE["text_primary"], 12))
+        self.btn_classic_reset.setToolTip("Reset operation parameters to academic defaults")
+        self.btn_classic_reset.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_classic_reset.clicked.connect(self._on_classic_reset_clicked)
+        run_row.addWidget(self.btn_classic_reset)
+        h_lay.addLayout(run_row)
+
+        scope_row = QHBoxLayout()
+        scope_row.setSpacing(8)
         self.classic_scope_group = QButtonGroup(self)
         self.classic_scope_full_radio = QRadioButton("Entire Image")
         self.classic_scope_sel_radio = QRadioButton("Selected Region")
@@ -785,69 +820,147 @@ class EditorStudioPage(QWidget):
         self.classic_scope_group.addButton(self.classic_scope_sel_radio, 1)
         self.classic_scope_full_radio.toggled.connect(self._on_classic_scope_toggled)
         self.classic_scope_sel_radio.toggled.connect(self._on_classic_scope_toggled)
-        b_lay.addWidget(self.classic_scope_full_radio)
-        b_lay.addWidget(self.classic_scope_sel_radio)
+        scope_row.addWidget(self.classic_scope_full_radio)
+        scope_row.addWidget(self.classic_scope_sel_radio)
+        scope_row.addStretch(1)
+        h_lay.addLayout(scope_row)
 
-        self.classic_scope_hint = QLabel("Live preview is uncommitted — click Apply to commit to Editor History.")
+        self.classic_scope_hint = QLabel("Live preview updates the central canvas — click Apply to commit.")
         self.classic_scope_hint.setObjectName("MutedText")
+        self.classic_scope_hint.setWordWrap(True)
         self.classic_scope_hint.setMinimumWidth(0)
-        self.classic_scope_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        b_lay.addWidget(self.classic_scope_hint, stretch=1)
+        h_lay.addWidget(self.classic_scope_hint)
 
-        self.btn_classic_cancel = QPushButton("Cancel Preview")
+        commit_row = QHBoxLayout()
+        commit_row.setSpacing(6)
+        self.btn_classic_cancel = QPushButton("Cancel")
         self.btn_classic_cancel.setProperty("variant", "compact")
         self.btn_classic_cancel.setIcon(make_icon("x", PALETTE["text_primary"], 13))
         self.btn_classic_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_classic_cancel.setToolTip("Discard uncommitted preview and keep committed document unchanged (Escape)")
+        self.btn_classic_cancel.setToolTip("Discard uncommitted preview and restore committed image (Escape)")
         self.btn_classic_cancel.clicked.connect(self.cancel_preview)
-        b_lay.addWidget(self.btn_classic_cancel)
+        commit_row.addWidget(self.btn_classic_cancel, stretch=1)
 
-        self.btn_classic_apply = QPushButton("Apply to Document")
+        self.btn_classic_apply = QPushButton("Apply")
         self.btn_classic_apply.setProperty("variant", "primary")
         self.btn_classic_apply.setIcon(make_icon("check", PALETTE["accent_primary_text"], 13))
         self.btn_classic_apply.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_classic_apply.setToolTip("Commit the processed output into EditorDocument History")
+        self.btn_classic_apply.setToolTip("Commit the previewed result into EditorDocument History")
         self.btn_classic_apply.clicked.connect(self.apply_classic_operation)
-        b_lay.addWidget(self.btn_classic_apply)
+        commit_row.addWidget(self.btn_classic_apply, stretch=2)
+        h_lay.addLayout(commit_row)
 
-        v_lay.addWidget(bar)
+        v_lay.addWidget(hdr)
 
-        self.editor_tool_stack = QStackedWidget()
-        v_lay.addWidget(self.editor_tool_stack, stretch=1)
-        return wrap
+        # On-demand collapsible Intermediate Stages drawer (Binary Input, DFT spectra, Histograms)
+        self.btn_classic_stages_toggle = QPushButton("Show Intermediate Stages")
+        self.btn_classic_stages_toggle.setProperty("variant", "compact")
+        self.btn_classic_stages_toggle.setIcon(make_icon("layers", PALETTE["accent_primary"], 13))
+        self.btn_classic_stages_toggle.setCheckable(True)
+        self.btn_classic_stages_toggle.setChecked(False)
+        self.btn_classic_stages_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_classic_stages_toggle.toggled.connect(self._on_classic_stages_toggled)
+        self.btn_classic_stages_toggle.hide()
+        v_lay.addWidget(self.btn_classic_stages_toggle)
+
+        self.classic_stages_frame = QFrame()
+        self.classic_stages_frame.setObjectName("MatrixCell")
+        st_lay = QVBoxLayout(self.classic_stages_frame)
+        st_lay.setContentsMargins(6, 6, 6, 6)
+        st_lay.setSpacing(4)
+        self.classic_stages_stack = QStackedWidget()
+        self.classic_stages_stack.setMinimumHeight(210)
+        self.classic_stages_stack.setMaximumHeight(280)
+        st_lay.addWidget(self.classic_stages_stack)
+        self.classic_stages_frame.hide()
+        v_lay.addWidget(self.classic_stages_frame)
+
+        # Authentic Dashboard Parameters / Academic / Diagnostics QTabWidget per operation
+        self.editor_inspector_stack = QStackedWidget()
+        v_lay.addWidget(self.editor_inspector_stack, stretch=1)
+        return host
+
+    def _on_op_auto_run_synced(self, enabled: bool) -> None:
+        if hasattr(self, "classic_auto_run_chk") and self.classic_auto_run_chk.isChecked() != enabled:
+            self.classic_auto_run_chk.blockSignals(True)
+            self.classic_auto_run_chk.setChecked(enabled)
+            self.classic_auto_run_chk.blockSignals(False)
+
+    def _on_classic_recalc_clicked(self) -> None:
+        if self._active_classic_page is not None:
+            self._sync_op_image_state_from_doc(force=False)
+            self._active_classic_page.run_operation(auto=False)
+
+    def _on_classic_reset_clicked(self) -> None:
+        if self._active_classic_page is not None:
+            self._active_classic_page.reset_parameters()
+
+    def _on_classic_stages_toggled(self, expanded: bool) -> None:
+        self.classic_stages_frame.setVisible(expanded)
+        self.btn_classic_stages_toggle.setText(
+            "Hide Intermediate Stages" if expanded else "Show Intermediate Stages"
+        )
 
     def get_editor_tool_page(self, tool_id: str) -> BaseToolPage:
-        """Return (lazily creating if needed) Editor's embedded Dashboard BaseToolPage for ``tool_id``."""
+        """Return (lazily creating if needed) Editor's isolated Dashboard BaseToolPage for ``tool_id``."""
         page = self._editor_tool_pages.get(tool_id)
         if page is not None:
             return page
-        page = create_tool_page(tool_id, self._op_image_state, parent=self.editor_tool_stack)
-        page.configure_for_editor(on_open_image=self.open_image_dialog)
+        page = create_tool_page(tool_id, self._op_image_state, parent=self._classic_page_container)
+        stage_widgets = page.configure_for_editor(on_open_image=self.open_image_dialog)
         page.status_message.connect(self.status_message.emit)
         page.result_changed.connect(
             lambda has_res, tid=tool_id: self._on_classic_page_result_changed(tid, has_res)
         )
+        # Host the authentic Parameters / Academic / Diagnostics tabs inside Editor's Right Inspector
+        page.inspector_tabs.setParent(self.editor_inspector_stack)
+        self.editor_inspector_stack.addWidget(page.inspector_tabs)
+
+        # Host any operation-specific intermediate stages (Binary Input, DFT spectra, Histograms) on demand
+        if stage_widgets:
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            inner = QWidget()
+            inner.setMinimumWidth(0)
+            i_lay = QVBoxLayout(inner)
+            i_lay.setContentsMargins(2, 2, 2, 2)
+            i_lay.setSpacing(6)
+            for sw in stage_widgets:
+                sw.setMinimumWidth(0)
+                sw.setMinimumHeight(185)
+                i_lay.addWidget(sw)
+            scroll.setWidget(inner)
+            self.classic_stages_stack.addWidget(scroll)
+            self._editor_stage_containers[tool_id] = scroll
+
         self._editor_tool_pages[tool_id] = page
-        self.editor_tool_stack.addWidget(page)
         return page
 
-    def _sync_op_image_state_from_doc(self, *, force: bool = False) -> None:
+    def _sync_op_image_state_from_doc(self, *, force: bool = False, suppress_auto_run: bool = False) -> None:
         """Sync Editor's isolated ImageState from EditorDocument's committed working buffer."""
         if not force and self._synced_doc_revision == self.document.revision:
             return
         self._synced_doc_revision = self.document.revision
         working = self.document.get_working_image()
-        if working is None:
-            self._op_image_state.clear()
-            return
-        # Pass 3-ch BGR when 4-ch BGRA so all 33 Dashboard ops match Dashboard identically;
-        # _compose_classic_output preserves the original alpha channel for same-size results.
-        src_for_op = working[:, :, :3].copy() if (working.ndim == 3 and working.shape[2] == 4) else working.copy()
-        self._op_image_state.set_image(
-            src_for_op,
-            file_path=self.document.source_path or "editor_document.png",
-            source_kind="editor",
-        )
+        prev_active = self._active_classic_page._is_active_page if self._active_classic_page is not None else False
+        if suppress_auto_run and self._active_classic_page is not None:
+            self._active_classic_page._is_active_page = False
+        try:
+            if working is None:
+                self._op_image_state.clear()
+                return
+            # Pass 3-ch BGR when 4-ch BGRA so all 33 Dashboard ops match Dashboard identically;
+            # _compose_classic_output preserves the original alpha channel for same-size results.
+            src_for_op = working[:, :, :3].copy() if (working.ndim == 3 and working.shape[2] == 4) else working.copy()
+            self._op_image_state.set_image(
+                src_for_op,
+                file_path=self.document.source_path or "editor_document.png",
+                source_kind="editor",
+            )
+        finally:
+            if suppress_auto_run and self._active_classic_page is not None:
+                self._active_classic_page._is_active_page = prev_active
 
     def _compose_classic_output(self, tool_id: str, raw_out: np.ndarray) -> tuple[np.ndarray, bool]:
         """Preserve BGRA alpha and apply selection mask compositing when Selected Region is active."""
@@ -882,7 +995,7 @@ class EditorStudioPage(QWidget):
         self.scope_full_radio.setChecked(not use_sel)
         self.scope_sel_radio.blockSignals(False)
         self.scope_full_radio.blockSignals(False)
-        if self.mode_stack.currentIndex() == 1 and self._active_classic_page is not None:
+        if self._active_rail_tool == "ops" and self._active_classic_page is not None:
             self._on_classic_page_result_changed(
                 self._active_classic_page.tool_id,
                 self._active_classic_page.has_result(),
@@ -893,12 +1006,13 @@ class EditorStudioPage(QWidget):
             return
         if self._active_classic_page is None or self._active_classic_page.tool_id != tool_id:
             return
-        if self.mode_stack.currentIndex() != 1:
+        if self._active_rail_tool != "ops":
             return
         spec = get_editor_operation(tool_id)
         if not has_res or spec.is_analysis_only:
             self.btn_classic_apply.setEnabled(False)
             self.btn_classic_cancel.setEnabled(self.document.has_preview())
+            self._sync_status_strip()
             return
         raw_out = self._active_classic_page.get_result_image()
         if raw_out is None:
@@ -909,8 +1023,10 @@ class EditorStudioPage(QWidget):
             final_out, used_sel = self._compose_classic_output(tool_id, raw_out)
             scope_tag = "Selection" if used_sel else "Full"
             self.document.set_preview(final_out, label=f"{spec.title} ({scope_tag})")
-            if used_sel:
-                self._active_classic_page.processed_viewer.set_image(final_out)
+            # Render the live preview directly onto the ONE central EditorCanvas
+            self._refresh_canvas(reset_view=False)
+            self.preview_banner.setVisible(True)
+            self.preview_label.setText(f"Previewing: {self.document.preview_label} (uncommitted)")
             self.btn_classic_apply.setEnabled(self.document.has_image())
             self.btn_classic_cancel.setEnabled(self.document.has_preview())
             self._sync_status_strip()
@@ -942,7 +1058,7 @@ class EditorStudioPage(QWidget):
         self._invalidate_dft_cache()
         self._sync_resize_spinboxes_from_doc()
         self._refresh_canvas(reset_view=False)
-        self._sync_op_image_state_from_doc(force=True)
+        self._sync_op_image_state_from_doc(force=True, suppress_auto_run=True)
         self._sync_ui_state()
         self._update_op_metadata_and_bounds()
         self.document_changed.emit()
@@ -963,6 +1079,8 @@ class EditorStudioPage(QWidget):
         p_layout.setSpacing(8)
         self.preview_label = QLabel("Previewing uncommitted change")
         self.preview_label.setStyleSheet("color: #93C5FD; font-weight: 600;")
+        self.preview_label.setMinimumWidth(0)
+        self.preview_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         p_layout.addWidget(self.preview_label, stretch=1)
 
         self.btn_banner_cancel = QPushButton("Cancel")
@@ -1044,6 +1162,8 @@ class EditorStudioPage(QWidget):
         self.inspector_tabs.currentChanged.connect(self._on_inspector_tab_changed)
 
         self.inspector_stack.addWidget(self.inspector_tabs)
+        self.classic_inspector_host = self._build_classic_inspector_host()
+        self.inspector_stack.addWidget(self.classic_inspector_host)
         outer.addWidget(self.inspector_stack)
         return panel
 
@@ -1069,7 +1189,7 @@ class EditorStudioPage(QWidget):
             "1. Canvas & Geometry — Pan, Selection, Crop, Rotate, Flip, Resize\n"
             "2. Adjustments — Live Light & Color tuning\n"
             "3. Effects — Dedicated Noise synthesis (4 models)\n"
-            "4. Classic Processing — 9 Dashboard categories, configured here\n"
+            "4. Classic Processing — All 33 operations across 9 categories\n"
             "5. History — Step list, Undo, Redo & Export"
         )
         desc.setObjectName("MutedText")
@@ -2440,8 +2560,8 @@ class EditorStudioPage(QWidget):
             self._invalidate_dft_cache()
             self._sync_resize_spinboxes_from_doc()
             self._refresh_canvas(reset_view=False)
-            if self.mode_stack.currentIndex() == 1:
-                self._sync_op_image_state_from_doc(force=True)
+            if self._active_rail_tool == "ops":
+                self._sync_op_image_state_from_doc(force=True, suppress_auto_run=True)
             self._sync_ui_state()
             self._update_op_metadata_and_bounds()
             self.document_changed.emit()
@@ -2464,8 +2584,8 @@ class EditorStudioPage(QWidget):
             self._invalidate_dft_cache()
             self._sync_resize_spinboxes_from_doc()
             self._refresh_canvas(reset_view=False)
-            if self.mode_stack.currentIndex() == 1:
-                self._sync_op_image_state_from_doc(force=True)
+            if self._active_rail_tool == "ops":
+                self._sync_op_image_state_from_doc(force=True, suppress_auto_run=True)
             self._sync_ui_state()
             self._update_op_metadata_and_bounds()
             self.document_changed.emit()
@@ -2488,8 +2608,8 @@ class EditorStudioPage(QWidget):
             self._invalidate_dft_cache()
             self._sync_resize_spinboxes_from_doc()
             self._refresh_canvas(reset_view=False)
-            if self.mode_stack.currentIndex() == 1:
-                self._sync_op_image_state_from_doc(force=True)
+            if self._active_rail_tool == "ops":
+                self._sync_op_image_state_from_doc(force=True, suppress_auto_run=True)
             self._sync_ui_state()
             self._update_op_metadata_and_bounds()
             self.document_changed.emit()
@@ -2521,8 +2641,8 @@ class EditorStudioPage(QWidget):
             self._invalidate_dft_cache()
             self._sync_resize_spinboxes_from_doc()
             self._refresh_canvas(reset_view=False)
-            if self.mode_stack.currentIndex() == 1:
-                self._sync_op_image_state_from_doc(force=True)
+            if self._active_rail_tool == "ops":
+                self._sync_op_image_state_from_doc(force=True, suppress_auto_run=True)
             self._sync_ui_state()
             self._update_op_metadata_and_bounds()
             self.document_changed.emit()
@@ -2552,8 +2672,8 @@ class EditorStudioPage(QWidget):
         self._sync_free_rotate_controls(0.0)
         self._sync_resize_spinboxes_from_doc()
         self._refresh_canvas(reset_view=False)
-        if self.mode_stack.currentIndex() == 1:
-            self._sync_op_image_state_from_doc(force=True)
+        if self._active_rail_tool == "ops":
+            self._sync_op_image_state_from_doc(force=True, suppress_auto_run=True)
         self._sync_ui_state()
         self._update_op_metadata_and_bounds()
         self.document_changed.emit()
@@ -2610,10 +2730,19 @@ class EditorStudioPage(QWidget):
             if self._active_classic_page is not None and self._active_classic_page is not page:
                 self._active_classic_page.on_page_deactivated()
             self._active_classic_page = page
-            self.editor_tool_stack.setCurrentWidget(page)
-            self.mode_stack.setCurrentIndex(1)
-            if hasattr(self, "btn_toggle_inspector"):
-                page.set_inspector_visible(self.btn_toggle_inspector.isChecked())
+            self.editor_inspector_stack.setCurrentWidget(page.inspector_tabs)
+            self.classic_op_title_label.setText(page._title_label.text())
+            self.classic_op_source_pill.setText(page._source_pill.text())
+            stage_container = self._editor_stage_containers.get(self._current_tool_id)
+            if stage_container is not None:
+                self.classic_stages_stack.setCurrentWidget(stage_container)
+                self.btn_classic_stages_toggle.show()
+                self.classic_stages_frame.setVisible(self.btn_classic_stages_toggle.isChecked())
+            else:
+                self.btn_classic_stages_toggle.hide()
+                self.classic_stages_frame.hide()
+            if self.document.has_image():
+                self.inspector_stack.setCurrentIndex(2)
             self._sync_op_compatibility_ui()
             page.on_page_activated()
             if page.has_result():
@@ -2621,7 +2750,8 @@ class EditorStudioPage(QWidget):
         else:
             if self._active_classic_page is not None:
                 self._active_classic_page.on_page_deactivated()
-            self.mode_stack.setCurrentIndex(0)
+            if self.document.has_image():
+                self.inspector_stack.setCurrentIndex(1)
             if key in _TOOL_STACK_INDEX:
                 self._last_tool_tab_key = key
                 self.tool_props_stack.setCurrentIndex(_TOOL_STACK_INDEX[key])
@@ -2720,8 +2850,8 @@ class EditorStudioPage(QWidget):
         self._on_left_tool_selected("pan")
         self._sync_resize_spinboxes_from_doc()
         self._refresh_canvas(reset_view=False)
-        if self.mode_stack.currentIndex() == 1:
-            self._sync_op_image_state_from_doc(force=True)
+        if self._active_rail_tool == "ops":
+            self._sync_op_image_state_from_doc(force=True, suppress_auto_run=True)
         self._sync_ui_state()
         self._update_op_metadata_and_bounds()
         self.document_changed.emit()
@@ -2754,8 +2884,8 @@ class EditorStudioPage(QWidget):
         self._invalidate_dft_cache()
         self._sync_resize_spinboxes_from_doc()
         self._refresh_canvas(reset_view=False)
-        if self.mode_stack.currentIndex() == 1:
-            self._sync_op_image_state_from_doc(force=True)
+        if self._active_rail_tool == "ops":
+            self._sync_op_image_state_from_doc(force=True, suppress_auto_run=True)
         self._sync_ui_state()
         self._update_op_metadata_and_bounds()
         self.document_changed.emit()
@@ -2817,8 +2947,8 @@ class EditorStudioPage(QWidget):
         self._sync_free_rotate_controls(0.0)
         self._sync_resize_spinboxes_from_doc()
         self._refresh_canvas(reset_view=False)
-        if self.mode_stack.currentIndex() == 1:
-            self._sync_op_image_state_from_doc(force=True)
+        if self._active_rail_tool == "ops":
+            self._sync_op_image_state_from_doc(force=True, suppress_auto_run=True)
         self._sync_ui_state()
         self._update_op_metadata_and_bounds()
         self.document_changed.emit()
@@ -3830,9 +3960,14 @@ class EditorStudioPage(QWidget):
     # Refresh & UI Synchronization
     # ------------------------------------------------------------------
     def _refresh_canvas(self, *, reset_view: bool) -> None:
+        before_ref = (
+            self.document.get_working_image()
+            if self.document.has_preview()
+            else self.document.get_original_image()
+        )
         self.canvas.set_images(
             self.document.get_display_image(),
-            self.document.get_original_image(),
+            before_ref,
             reset_view=reset_view,
         )
         self.canvas.set_selection(self.document.selection)
@@ -3896,7 +4031,12 @@ class EditorStudioPage(QWidget):
         has_img = self.document.has_image()
         has_prev = self.document.has_preview()
 
-        self.inspector_stack.setCurrentIndex(1 if has_img else 0)
+        if not has_img:
+            self.inspector_stack.setCurrentIndex(0)
+        elif self._active_rail_tool == "ops":
+            self.inspector_stack.setCurrentIndex(2)
+        else:
+            self.inspector_stack.setCurrentIndex(1)
 
         self.btn_undo.setEnabled(self.document.can_undo())
         self.btn_redo.setEnabled(self.document.can_redo())

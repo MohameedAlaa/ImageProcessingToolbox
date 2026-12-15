@@ -81,8 +81,8 @@ class PlateImageCanvas(QWidget):
 
         self._empty_card = QFrame()
         self._empty_card.setObjectName("EditorEmptyCard")
-        self._empty_card.setMinimumWidth(300)
-        self._empty_card.setMaximumWidth(440)
+        self._empty_card.setMinimumWidth(340)
+        self._empty_card.setMaximumWidth(460)
         lay = QVBoxLayout(self._empty_card)
         lay.setContentsMargins(22, 18, 22, 18)
         lay.setSpacing(10)
@@ -96,6 +96,7 @@ class PlateImageCanvas(QWidget):
         title.setObjectName("PageTitle")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setWordWrap(True)
+        title.setMinimumHeight(52)
         title.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         lay.addWidget(title)
 

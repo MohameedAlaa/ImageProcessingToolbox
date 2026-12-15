@@ -111,7 +111,7 @@ class EditorCanvas(QWidget):
         card_lay.addWidget(title)
 
         sub = QLabel(
-            "Open an image or drop a file here to crop, adjust, and apply all 25 operations."
+            "Open an image or drop a file here to crop, adjust, add noise, and apply all 33 operations."
         )
         sub.setObjectName("MutedText")
         sub.setWordWrap(True)
