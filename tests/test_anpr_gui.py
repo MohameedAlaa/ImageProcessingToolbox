@@ -16,7 +16,7 @@ import time
 
 import numpy as np
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QApplication
 
 from anpr.evaluation import generate_synthetic_vehicle_scene, render_egyptian_plate_crop
@@ -147,15 +147,56 @@ def test_anpr_gui_isolation_navigation_manual_edit_and_responsive_layouts(
     parsed = json.loads(export_json.read_text(encoding="utf-8"))
     assert parsed["plate_count"] == 2
 
-    # Responsive zero-horizontal-overflow check across all 4 required resolutions
-    for w, h in [(1180, 740), (1366, 768), (1600, 900), (1920, 1080)]:
-        window.resize(w, h)
+    # Responsive zero-horizontal-overflow and real-geometry checks across all 5 required resolutions
+    # (expanded + collapsed sidebar, long filename, active manual-edit + multi-plate content)
+    page.edit_result_input.setText("س ص ع ٨٥٢ · long_plate_check")
+    page._set_loaded_image(
+        np.full((240, 520, 3), 150, dtype=np.uint8),
+        page._image_meta.__class__(
+            source_path="very_long_vehicle_license_plate_scene_example_2026_cairo.png",
+            width=520,
+            height=240,
+            channels=3,
+            dtype="uint8",
+            file_size_bytes=123456,
+        ),
+    )
+    assert page.run_recognition() is True
+    assert _pump_until(qt_app, lambda: not page.is_busy and page.has_result())
+    for collapsed in (False, True):
+        window.set_sidebar_collapsed(collapsed)
+        for w, h in [(1180, 740), (1366, 768), (1600, 900), (1703, 900), (1920, 1080)]:
+            window.resize(w, h)
+            for _ in range(3):
+                qt_app.processEvents()
+            sa = page.scroll_area
+            rs = page.right_inspector_scroll
+            assert sa.widget().width() <= sa.viewport().width(), (
+                f"plate_recognition scroll_area overflowed at {w}x{h} (collapsed={collapsed}): "
+                f"{sa.widget().width()} > {sa.viewport().width()}"
+            )
+            assert sa.horizontalScrollBar().maximum() == 0 and sa.horizontalScrollBar().value() == 0
+            assert rs.widget().width() <= rs.viewport().width(), (
+                f"plate_recognition right_inspector overflowed at {w}x{h} (collapsed={collapsed}): "
+                f"{rs.widget().width()} > {rs.viewport().width()}"
+            )
+            assert rs.horizontalScrollBar().maximum() == 0
+            sb_right = window.sidebar_frame.mapTo(window, QPoint(window.sidebar_frame.width(), 0)).x()
+            for left_w in (page.upload_btn, page.canvas, page.crop_viewer):
+                lx = left_w.mapTo(window, QPoint(0, 0)).x()
+                assert lx >= sb_right, f"Left clipping at {w}x{h}: {lx} < sidebar right {sb_right}"
+            for right_w in (page.export_btn, page.copy_btn, page.revert_edit_btn):
+                rx = right_w.mapTo(window, QPoint(right_w.width(), 0)).x()
+                assert rx <= window.width(), f"Right clipping at {w}x{h}: {rx} > {window.width()}"
+    window.set_sidebar_collapsed(False)
+    qt_app.processEvents()
+
+    # Narrow container stacks splitter vertically (< 820 px content width) with zero overflow
+    page.resize(720, 700)
+    for _ in range(3):
         qt_app.processEvents()
-        sa = page.scroll_area
-        assert sa.widget().width() <= sa.viewport().width(), (
-            f"plate_recognition overflowed at {w}x{h}: "
-            f"{sa.widget().width()} > {sa.viewport().width()}"
-        )
+    assert page.main_splitter.orientation() == Qt.Orientation.Vertical
+    assert page.scroll_area.horizontalScrollBar().maximum() == 0
 
     # Reset clears results cleanly
     page.reset_recognition()

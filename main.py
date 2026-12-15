@@ -645,6 +645,23 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
         plate_right_scroll_verified = bool(
             rsa.widget() is not None and rsa.widget().width() <= rsa.viewport().width()
         )
+        plate_layout_zero_overflow_verified = True
+        orig_sz = window.size()
+        for lw, lh in ((1180, 740), (1703, 900)):
+            window.resize(lw, lh)
+            app.processEvents()
+            sa_p = window.plate_recognition_page.scroll_area
+            rs_p = window.plate_recognition_page.right_inspector_scroll
+            if (
+                sa_p.horizontalScrollBar().maximum() != 0
+                or rs_p.horizontalScrollBar().maximum() != 0
+                or sa_p.widget().width() > sa_p.viewport().width()
+                or rs_p.widget().width() > rs_p.viewport().width()
+            ):
+                plate_layout_zero_overflow_verified = False
+                break
+        window.resize(orig_sz)
+        app.processEvents()
         window.load_image_from_path(img_path)
 
         # Optional frozen verification for Bilingual Arabic & English Plate Recognition (offline ONNX)
@@ -931,6 +948,7 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
             "collapsed_sidebar_verified": collapsed_sidebar_verified,
             "qss_arrows_verified": qss_arrows_verified,
             "plate_right_scroll_verified": plate_right_scroll_verified,
+            "plate_layout_zero_overflow_verified": plate_layout_zero_overflow_verified,
             "onnx_integrity_verified": onnx_integrity_verified,
             "editor_studio_verified": editor_studio_verified,
             "plate_recognition_verified": plate_recognition_verified,
