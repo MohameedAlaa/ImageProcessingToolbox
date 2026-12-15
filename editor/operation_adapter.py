@@ -34,9 +34,15 @@ from operations.intensity import (
     negative,
     power_gamma,
 )
+from operations.morphology import dilation, erosion, structuring_element
+from operations.segmentation import log_segmentation, threshold_segmentation
 from operations.smoothing import (
     circular_filter,
     cone_filter,
+    gaussian_filter,
+    max_filter,
+    median_filter,
+    min_filter,
     pyramidal_filter,
     traditional_filter,
 )
@@ -123,6 +129,8 @@ EDITOR_CATEGORY_ORDER: tuple[str, ...] = (
     "Smoothing Filters",
     "Edge Detection",
     "Frequency Domain",
+    "Morphological Operations",
+    "Segmentation",
 )
 
 EDITOR_DASHBOARD_CATEGORIES: tuple[EditorCategoryGroupSpec, ...] = (
@@ -158,8 +166,17 @@ EDITOR_DASHBOARD_CATEGORIES: tuple[EditorCategoryGroupSpec, ...] = (
         key="smoothing",
         title="Smoothing Filters",
         icon="smoothing",
-        description="Linear box, pyramidal, circular, and cone spatial convolution smoothing.",
-        tool_ids=("traditional_filter", "pyramidal_filter", "circular_filter", "cone_filter"),
+        description="Linear spatial kernels (Traditional, Pyramidal, Circular, Cone, Gaussian) and order-statistic filters (Median, Min, Max).",
+        tool_ids=(
+            "traditional_filter",
+            "pyramidal_filter",
+            "circular_filter",
+            "cone_filter",
+            "gaussian_filter",
+            "median_filter",
+            "min_filter",
+            "max_filter",
+        ),
     ),
     EditorCategoryGroupSpec(
         key="edges",
@@ -179,15 +196,15 @@ EDITOR_DASHBOARD_CATEGORIES: tuple[EditorCategoryGroupSpec, ...] = (
         key="morphology",
         title="Morphological Operations",
         icon="morphology",
-        description="Binary structuring-element dilation and erosion (Dashboard testing workspace).",
-        tool_ids=(),
+        description="Threshold to binary (T=128) and expand or shrink structures via 9×9 structuring elements.",
+        tool_ids=("dilation", "erosion"),
     ),
     EditorCategoryGroupSpec(
         key="segmentation",
         title="Segmentation",
         icon="segmentation",
-        description="LoG edge segmentation and binary thresholding (Dashboard testing workspace).",
-        tool_ids=(),
+        description="Isolate edge-based LoG boundaries (5×5 kernel) and global threshold masks (T=128).",
+        tool_ids=("log_segmentation", "threshold_segmentation"),
     ),
 )
 
@@ -366,9 +383,8 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
             ),
         ),
         summary="Mirror the image vertically (code 0), horizontally (code 1), or across both axes (code -1).",
-        details="Executes cv2.flip directly on all channels without modifying source pixels. Consolidated into Geometry Flip in the Editor sidebar.",
+        details="Executes cv2.flip directly on all channels without modifying source pixels.",
         keywords="mirror flip vertical horizontal both axes",
-        consolidated_into="flip",
     ),
     "scaling": EditorOperationSpec(
         tool_id="scaling",
@@ -387,8 +403,9 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
                 choices=(
                     ("Academic (Top-Left Crop + 2×)", scaling.MODE_ACADEMIC),
                     ("Custom (Full Image X/Y)", scaling.MODE_CUSTOM),
+                    ("ROI Zoom (Top-Left Region, Lab 04)", scaling.MODE_ROI_ZOOM),
                 ),
-                tooltip="Academic: top-left quarter crop + 2× INTER_NEAREST. Custom: full-image X/Y scaling.",
+                tooltip="Academic: top-left quarter crop + 2× INTER_NEAREST. Custom: full-image X/Y scaling. ROI Zoom: top-left region zoom.",
             ),
             ParamSpec(
                 "scale_x",
@@ -400,7 +417,7 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
                 step=0.25,
                 decimals=2,
                 unit="×",
-                tooltip="Horizontal factor [0.25..4.00] used in Custom mode.",
+                tooltip="Horizontal factor [0.25..4.00] used in Custom / ROI Zoom mode.",
             ),
             ParamSpec(
                 "scale_y",
@@ -412,7 +429,29 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
                 step=0.25,
                 decimals=2,
                 unit="×",
-                tooltip="Vertical factor [0.25..4.00] used in Custom mode.",
+                tooltip="Vertical factor [0.25..4.00] used in Custom / ROI Zoom mode.",
+            ),
+            ParamSpec(
+                "roi_div_x",
+                "ROI Div X",
+                "float",
+                scaling.DEFAULT_ROI_DIV_X,
+                minimum=scaling.MIN_ROI_DIVISOR,
+                maximum=scaling.MAX_ROI_DIVISOR,
+                step=0.5,
+                decimals=2,
+                tooltip="ROI horizontal divisor [1.0..8.0] used in ROI Zoom mode.",
+            ),
+            ParamSpec(
+                "roi_div_y",
+                "ROI Div Y",
+                "float",
+                scaling.DEFAULT_ROI_DIV_Y,
+                minimum=scaling.MIN_ROI_DIVISOR,
+                maximum=scaling.MAX_ROI_DIVISOR,
+                step=0.5,
+                decimals=2,
+                tooltip="ROI vertical divisor [1.0..8.0] used in ROI Zoom mode.",
             ),
         ),
         summary="Zoom top-left quadrant 2× via nearest-neighbor (Academic) or resize full image (Custom).",
@@ -670,6 +709,116 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
         details="Kernel: 5×5 radial cone matrix (center 5, ring 2, cardinal tips 1), divisor = 25.",
         keywords="blur radial cone 5x5 divisor 25 smoothing",
     ),
+    "gaussian_filter": EditorOperationSpec(
+        tool_id="gaussian_filter",
+        title="Gaussian (3×3 / 16)",
+        category="Smoothing Filters",
+        source_file="Image_Processing_Labs_Results.pdf (Lab 12)",
+        supports_full=True,
+        supports_selection=True,
+        selection_disabled_reason="",
+        summary="Weighted 3×3 Gaussian smoothing filter preserving color channels (divisor 16).",
+        details="Kernel: [[1,2,1],[2,4,2],[1,2,1]] / 16 convolved via cv2.filter2D.",
+        keywords="gaussian blur 3x3 divisor 16 weighted smoothing lab 12",
+    ),
+    "median_filter": EditorOperationSpec(
+        tool_id="median_filter",
+        title="Median Filter (3×3)",
+        category="Smoothing Filters",
+        source_file="Image_Processing_Labs_Results.pdf (Lab 15)",
+        supports_full=True,
+        supports_selection=True,
+        selection_disabled_reason="",
+        params=(
+            ParamSpec(
+                "ksize",
+                "Kernel Size",
+                "choice",
+                median_filter.DEFAULT_KSIZE,
+                choices=tuple((f"{k}×{k}", k) for k in median_filter.SUPPORTED_KSIZES),
+                tooltip="Odd neighborhood window size (Academic Lab 15 default: 3×3).",
+            ),
+            ParamSpec(
+                "mode",
+                "Implementation Mode",
+                "choice",
+                median_filter.DEFAULT_MODE,
+                choices=(
+                    ("Academic Manual (Lab 15)", median_filter.MODE_ACADEMIC_MANUAL),
+                    ("OpenCV cv2.medianBlur", median_filter.MODE_OPENCV),
+                ),
+                tooltip="Academic Manual sorted window vs OpenCV cv2.medianBlur.",
+            ),
+            ParamSpec(
+                "preserve_color",
+                "Extended Color Mode",
+                "bool",
+                False,
+                tooltip="Filter BGR channels independently when checked; grayscale academic default when unchecked.",
+            ),
+        ),
+        summary="Non-linear neighborhood median filter removing salt-and-pepper impulse noise.",
+        details="Replaces interior pixels with local sorted-window median (Academic Manual 3×3 or OpenCV medianBlur).",
+        keywords="median blur salt pepper impulse noise sorted window 3x3 lab 15 smoothing",
+    ),
+    "min_filter": EditorOperationSpec(
+        tool_id="min_filter",
+        title="Min Filter (3×3)",
+        category="Smoothing Filters",
+        source_file="Image_Processing_Labs_Results.pdf (Lab 15)",
+        supports_full=True,
+        supports_selection=True,
+        selection_disabled_reason="",
+        params=(
+            ParamSpec(
+                "ksize",
+                "Kernel Size",
+                "choice",
+                min_filter.DEFAULT_KSIZE,
+                choices=tuple((f"{k}×{k}", k) for k in min_filter.SUPPORTED_KSIZES),
+                tooltip="Odd neighborhood window size (default 3×3).",
+            ),
+            ParamSpec(
+                "preserve_color",
+                "Extended Color Mode",
+                "bool",
+                False,
+                tooltip="Filter BGR channels independently when checked; grayscale default when unchecked.",
+            ),
+        ),
+        summary="Order-statistic minimum filter suppressing bright salt noise specks.",
+        details="Selects sorted_window(img, r, c)[0] across interior pixels while preserving borders.",
+        keywords="min minimum order statistic salt noise sorted window 3x3 lab 15 smoothing",
+    ),
+    "max_filter": EditorOperationSpec(
+        tool_id="max_filter",
+        title="Max Filter (3×3)",
+        category="Smoothing Filters",
+        source_file="Image_Processing_Labs_Results.pdf (Lab 15)",
+        supports_full=True,
+        supports_selection=True,
+        selection_disabled_reason="",
+        params=(
+            ParamSpec(
+                "ksize",
+                "Kernel Size",
+                "choice",
+                max_filter.DEFAULT_KSIZE,
+                choices=tuple((f"{k}×{k}", k) for k in max_filter.SUPPORTED_KSIZES),
+                tooltip="Odd neighborhood window size (default 3×3).",
+            ),
+            ParamSpec(
+                "preserve_color",
+                "Extended Color Mode",
+                "bool",
+                False,
+                tooltip="Filter BGR channels independently when checked; grayscale default when unchecked.",
+            ),
+        ),
+        summary="Order-statistic maximum filter suppressing dark pepper noise specks.",
+        details="Selects sorted_window(img, r, c)[-1] across interior pixels while preserving borders.",
+        keywords="max maximum order statistic pepper noise sorted window 3x3 lab 15 smoothing",
+    ),
     # ---- F. Edge Detection (5) ----
     "laplacian": EditorOperationSpec(
         tool_id="laplacian",
@@ -767,6 +916,117 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
         summary="Suppress high-frequency detail cleanly in the DFT spectrum inside circular radius D0.",
         details="Even-padded optimal DFT -> quadrant swap -> mask H(u,v)=1 if D(u,v)<D0 else 0 -> IDFT + crop. Cached forward DFT speeds D0 changes.",
         keywords="dft frequency domain ideal circular low pass filter spectrum quadrant shift idft d0 cutoff ycrcb luminance",
+    ),
+    # ---- H. Morphological Operations (2) ----
+    "dilation": EditorOperationSpec(
+        tool_id="dilation",
+        title="Dilation (9×9 SE)",
+        category="Morphological Operations",
+        source_file="02_median_dilation_erosion.cpp",
+        supports_full=True,
+        supports_selection=True,
+        selection_disabled_reason="",
+        params=(
+            ParamSpec("threshold", "Binary Threshold", "int", structuring_element.DEFAULT_THRESHOLD, minimum=0, maximum=255, step=1),
+            ParamSpec("kernel_width", "SE Width", "int", structuring_element.DEFAULT_SE_WIDTH, minimum=1, maximum=31, step=2),
+            ParamSpec("kernel_height", "SE Height", "int", structuring_element.DEFAULT_SE_HEIGHT, minimum=1, maximum=31, step=2),
+            ParamSpec(
+                "shape",
+                "SE Shape",
+                "choice",
+                structuring_element.DEFAULT_SE_SHAPE,
+                choices=(("Rectangular", "rect"), ("Elliptical", "ellipse"), ("Cross", "cross")),
+            ),
+            ParamSpec(
+                "mode",
+                "Pipeline Mode",
+                "choice",
+                structuring_element.MODE_BINARY,
+                choices=(("Academic Binary (THRESH_BINARY)", structuring_element.MODE_BINARY), ("Grayscale Morphology", "grayscale")),
+            ),
+        ),
+        summary="Threshold to binary (T=128) and expand foreground structures using a 9×9 structuring element.",
+        details="Grayscale -> cv2.threshold(T=128) -> SE = ones(9, 9, CV_8U) -> cv2.dilate.",
+        keywords="morphology dilate dilation structuring element 9x9 binary threshold expand gap lab 17",
+    ),
+    "erosion": EditorOperationSpec(
+        tool_id="erosion",
+        title="Erosion (9×9 SE)",
+        category="Morphological Operations",
+        source_file="02_median_dilation_erosion.cpp",
+        supports_full=True,
+        supports_selection=True,
+        selection_disabled_reason="",
+        params=(
+            ParamSpec("threshold", "Binary Threshold", "int", structuring_element.DEFAULT_THRESHOLD, minimum=0, maximum=255, step=1),
+            ParamSpec("kernel_width", "SE Width", "int", structuring_element.DEFAULT_SE_WIDTH, minimum=1, maximum=31, step=2),
+            ParamSpec("kernel_height", "SE Height", "int", structuring_element.DEFAULT_SE_HEIGHT, minimum=1, maximum=31, step=2),
+            ParamSpec(
+                "shape",
+                "SE Shape",
+                "choice",
+                structuring_element.DEFAULT_SE_SHAPE,
+                choices=(("Rectangular", "rect"), ("Elliptical", "ellipse"), ("Cross", "cross")),
+            ),
+            ParamSpec(
+                "mode",
+                "Pipeline Mode",
+                "choice",
+                structuring_element.MODE_BINARY,
+                choices=(("Academic Binary (THRESH_BINARY)", structuring_element.MODE_BINARY), ("Grayscale Morphology", "grayscale")),
+            ),
+        ),
+        summary="Threshold to binary (T=128) and shrink foreground structures using a 9×9 structuring element.",
+        details="Grayscale -> cv2.threshold(T=128) -> SE = ones(9, 9, CV_8U) -> cv2.erode.",
+        keywords="morphology erode erosion structuring element 9x9 binary threshold shrink speck lab 16",
+    ),
+    # ---- I. Segmentation (2) ----
+    "log_segmentation": EditorOperationSpec(
+        tool_id="log_segmentation",
+        title="LoG Edge-Based Segmentation",
+        category="Segmentation",
+        source_file="01_edge_threshold_segmentation.cpp",
+        supports_full=True,
+        supports_selection=True,
+        selection_disabled_reason="",
+        params=(
+            ParamSpec(
+                "mode",
+                "Response Mode",
+                "choice",
+                log_segmentation.MODE_ACADEMIC,
+                choices=(
+                    ("Academic Reference (CV_8UC1)", log_segmentation.MODE_ACADEMIC),
+                    ("Signed Polarity View (CV_32F)", log_segmentation.MODE_SIGNED),
+                ),
+            ),
+        ),
+        summary="Convolve grayscale with the 5×5 Laplacian-of-Gaussian kernel (center +16, sum = 0).",
+        details="5×5 LoG kernel convolved in CV_8UC1 + NORM_MINMAX (Academic) or CV_32F centered at 128 (Signed).",
+        keywords="segmentation log laplacian gaussian 5x5 kernel edge response norm_minmax lab 18",
+    ),
+    "threshold_segmentation": EditorOperationSpec(
+        tool_id="threshold_segmentation",
+        title="Threshold-Based Segmentation",
+        category="Segmentation",
+        source_file="01_edge_threshold_segmentation.cpp",
+        supports_full=True,
+        supports_selection=True,
+        selection_disabled_reason="",
+        params=(
+            ParamSpec(
+                "threshold",
+                "Threshold (T)",
+                "int",
+                threshold_segmentation.DEFAULT_THRESHOLD,
+                minimum=0,
+                maximum=255,
+                step=1,
+            ),
+        ),
+        summary="Global binary segmentation using strict gray > T -> 255 else 0 (Lab 18 default T=128).",
+        details="cv2.threshold(gray, T, 255, cv2.THRESH_BINARY) with foreground/background coverage stats.",
+        keywords="segmentation threshold binary mask strict greater 128 100 foreground background lab 18",
     ),
 }
 
@@ -939,6 +1199,8 @@ def execute_editor_operation(
             mode=str(p["mode"]),
             scale_x=float(p["scale_x"]),
             scale_y=float(p["scale_y"]),
+            roi_div_x=float(p["roi_div_x"]),
+            roi_div_y=float(p["roi_div_y"]),
         )
         diagnostics = {
             "Mode": str(p["mode"]).upper(),
@@ -1002,6 +1264,31 @@ def execute_editor_operation(
     elif tool_id == "cone_filter":
         raw_out = cone_filter.apply(src_copy)
         diagnostics = {"Kernel": "5×5 / 25 (float64)"}
+    elif tool_id == "gaussian_filter":
+        raw_out = gaussian_filter.apply(src_copy)
+        diagnostics = {"Kernel": "3×3 / 16 (Gaussian)"}
+    elif tool_id == "median_filter":
+        raw_out = median_filter.apply(
+            src_copy,
+            ksize=int(p["ksize"]),
+            preserve_color=bool(p["preserve_color"]),
+            mode=str(p["mode"]),
+        )
+        diagnostics = {"Kernel": f"{int(p['ksize'])}×{int(p['ksize'])} Median", "Mode": str(p["mode"])}
+    elif tool_id == "min_filter":
+        raw_out = min_filter.apply(
+            src_copy,
+            ksize=int(p["ksize"]),
+            preserve_color=bool(p["preserve_color"]),
+        )
+        diagnostics = {"Kernel": f"{int(p['ksize'])}×{int(p['ksize'])} Min"}
+    elif tool_id == "max_filter":
+        raw_out = max_filter.apply(
+            src_copy,
+            ksize=int(p["ksize"]),
+            preserve_color=bool(p["preserve_color"]),
+        )
+        diagnostics = {"Kernel": f"{int(p['ksize'])}×{int(p['ksize'])} Max"}
     elif tool_id == "laplacian":
         raw_out = laplacian.apply(src_copy, visualization=str(p["visualization"]))
         diagnostics = {"Kernel": "3×3 Laplacian (CV_32F)", "Mode": str(p["visualization"])}
@@ -1049,6 +1336,51 @@ def execute_editor_operation(
             "cutoff_radius": res.cutoff_radius,
             "dft_context": ctx,
         }
+    elif tool_id == "dilation":
+        det = dilation.apply_detailed(
+            src_copy,
+            threshold=int(p["threshold"]),
+            kernel_width=int(p["kernel_width"]),
+            kernel_height=int(p["kernel_height"]),
+            shape=str(p["shape"]),
+            mode=str(p["mode"]),
+        )
+        raw_out = det["output_image"]  # type: ignore[assignment]
+        diagnostics = {
+            "Mode": str(det["mode"]),
+            "SE": f"{int(p['kernel_width'])}×{int(p['kernel_height'])} ({p['shape']})",
+            "Threshold": str(int(p["threshold"])),
+        }
+        extra = dict(det)
+    elif tool_id == "erosion":
+        det = erosion.apply_detailed(
+            src_copy,
+            threshold=int(p["threshold"]),
+            kernel_width=int(p["kernel_width"]),
+            kernel_height=int(p["kernel_height"]),
+            shape=str(p["shape"]),
+            mode=str(p["mode"]),
+        )
+        raw_out = det["output_image"]  # type: ignore[assignment]
+        diagnostics = {
+            "Mode": str(det["mode"]),
+            "SE": f"{int(p['kernel_width'])}×{int(p['kernel_height'])} ({p['shape']})",
+            "Threshold": str(int(p["threshold"])),
+        }
+        extra = dict(det)
+    elif tool_id == "log_segmentation":
+        det = log_segmentation.apply_detailed(src_copy, mode=str(p["mode"]))
+        raw_out = det["output_image"]  # type: ignore[assignment]
+        diagnostics = {"Mode": str(p["mode"]), "Kernel": "5×5 LoG (center +16, sum 0)"}
+        extra = dict(det)
+    elif tool_id == "threshold_segmentation":
+        det = threshold_segmentation.apply_detailed(src_copy, threshold=int(p["threshold"]))
+        raw_out = det["output_image"]  # type: ignore[assignment]
+        diagnostics = {
+            "Threshold": str(int(p["threshold"])),
+            "Foreground": f"{det['foreground_ratio']:.1%}",
+        }
+        extra = dict(det)
     else:
         raise KeyError(f"Unhandled Editor operation: {tool_id!r}")
 

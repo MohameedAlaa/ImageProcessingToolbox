@@ -78,6 +78,8 @@ class BaseToolPage(QWidget):
 
         # Per-tool Auto Run & result cache state (keyed by image revision, mode, tool, params)
         self._is_active_page: bool = False
+        self._editor_mode: bool = False
+        self._image_dirty: bool = self._image_state.has_image()
         self._last_cache_key: tuple[object, ...] | None = None
         self._execution_count: int = 0
         self._auto_run_timer = QTimer(self)
@@ -344,6 +346,14 @@ class BaseToolPage(QWidget):
         elif self._is_active_page and self._image_state.has_image():
             self.on_page_activated()
 
+    def configure_for_editor(self, *, on_open_image=None) -> None:
+        """Adapt this BaseToolPage for embedded Editor Studio execution against an isolated ImageState."""
+        self._editor_mode = True
+        self.open_in_editor_btn.hide()
+        self.save_btn.hide()
+        if on_open_image is not None:
+            self.upload_requested.connect(on_open_image)
+
     def set_inspector_visible(self, visible: bool) -> None:
         """Show or collapse the right-hand contextual Inspector panel."""
         self.inspector_panel.setVisible(visible)
@@ -409,9 +419,31 @@ class BaseToolPage(QWidget):
         if not self.is_cache_valid():
             self.run_operation(auto=True)
 
+    def _flush_pending_image_change(self) -> None:
+        """Apply deferred image_changed UI refresh when this page becomes active or executes."""
+        if not self._image_dirty:
+            return
+        self._image_dirty = False
+        image = self._image_state.get_image()
+        self.original_viewer.set_image(image)
+        self.processed_viewer.clear()
+        self.on_image_changed(image)
+        if image is None:
+            self.comparison_canvas.set_status_text("No image loaded")
+            self._refresh_diagnostics("Waiting for image")
+            self._sync_button_states()
+            return
+        r, c = image.shape[:2]
+        self.comparison_canvas.set_status_text(
+            f"Ready ({c} × {r})" if self._image_state.auto_run_enabled else f"Ready (Manual · {c} × {r})"
+        )
+        self._refresh_diagnostics("Ready to run")
+        self._sync_button_states()
+
     def on_page_activated(self) -> None:
         """Invoked when user navigates onto this tool page; reuses valid cache or runs once."""
         self._is_active_page = True
+        self._flush_pending_image_change()
         if not self._image_state.has_image():
             return
         if self.is_cache_valid():
@@ -493,6 +525,10 @@ class BaseToolPage(QWidget):
         self._last_cache_key = None
         self._result_image = None
         self._last_elapsed_ms = None
+        if not self._is_active_page:
+            self._image_dirty = True
+            return
+        self._image_dirty = False
         self.original_viewer.set_image(image)
         self.processed_viewer.clear()
         self.on_image_changed(image)
@@ -522,8 +558,8 @@ class BaseToolPage(QWidget):
         has_img = self._image_state.has_image()
         has_res = self._result_image is not None
         self.run_btn.setEnabled(has_img)
-        self.save_btn.setEnabled(self._allow_save and has_img and has_res)
-        self.open_in_editor_btn.setEnabled(has_img)
+        self.save_btn.setEnabled((not self._editor_mode) and self._allow_save and has_img and has_res)
+        self.open_in_editor_btn.setEnabled((not self._editor_mode) and has_img)
         self.result_changed.emit(has_res)
 
     def _emit_open_in_editor(self) -> None:
@@ -544,6 +580,7 @@ class BaseToolPage(QWidget):
 
     def run_operation(self, auto: bool = False) -> bool:
         """Execute the tool operation safely on a defensive copy of the loaded image."""
+        self._flush_pending_image_change()
         # STEP 1: Fetch defensive copy of the loaded image (guard if empty).
         src = self._image_state.get_image()
         if src is None:
