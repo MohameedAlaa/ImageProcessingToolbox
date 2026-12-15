@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.image_io import SUPPORTED_EXTENSIONS, load_image
+from core.image_state import ImageState
 from editor import basic_edits
 from editor.document import EditorDocument
 from editor.noise import (
@@ -64,9 +65,16 @@ from editor.operation_adapter import (
     execute_editor_operation,
     get_editor_operation,
 )
-from editor.selection import SelectionShape, SelectionState
+from editor.selection import (
+    SelectionShape,
+    SelectionState,
+    build_selection_mask,
+    composite_with_mask,
+)
 from operations.frequency_domain import ideal_low_pass
 from ui.editor.editor_canvas import CanvasTool, EditorCanvas
+from ui.pages.base_tool_page import BaseToolPage
+from ui.pages.tool_factory import create_tool_page
 from ui.styles.theme import PALETTE
 from ui.widgets.icons import make_icon
 
@@ -445,6 +453,12 @@ class EditorStudioPage(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.document = EditorDocument()
+        # Isolated ImageState feeding Editor's embedded 33 Dashboard tool pages (never touches Dashboard ImageState).
+        self._op_image_state = ImageState(self)
+        self._editor_tool_pages: dict[str, BaseToolPage] = {}
+        self._active_classic_page: BaseToolPage | None = None
+        self._synced_doc_revision: int = -1
+        self._syncing_classic_preview: bool = False
         self._dft_cache = DFTCacheSlot()
         self._dft_lock = threading.Lock()
         self._source_token: int = 0
@@ -497,6 +511,26 @@ class EditorStudioPage(QWidget):
 
         root.addWidget(self._build_top_toolbar())
 
+        # Inline non-blocking error banner (visible across both Canvas and 33-op Classic modes)
+        self.error_banner = QFrame()
+        self.error_banner.setObjectName("InlineErrorBar")
+        e_layout = QHBoxLayout(self.error_banner)
+        e_layout.setContentsMargins(10, 6, 10, 6)
+        e_layout.setSpacing(8)
+        e_icon = QLabel()
+        e_icon.setPixmap(make_icon("alert", PALETTE["accent_error"], 15).pixmap(15, 15))
+        e_layout.addWidget(e_icon)
+        self.error_banner_label = QLabel("")
+        self.error_banner_label.setWordWrap(True)
+        self.error_banner_label.setStyleSheet("color: #FECDD3; font-weight: 600;")
+        e_layout.addWidget(self.error_banner_label, stretch=1)
+        self.btn_dismiss_error = QPushButton("Dismiss")
+        self.btn_dismiss_error.setProperty("variant", "compact")
+        self.btn_dismiss_error.clicked.connect(self.clear_error)
+        e_layout.addWidget(self.btn_dismiss_error)
+        self.error_banner.hide()
+        root.addWidget(self.error_banner)
+
         self.workspace_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.workspace_splitter.setChildrenCollapsible(False)
         self.workspace_splitter.setHandleWidth(6)
@@ -509,7 +543,13 @@ class EditorStudioPage(QWidget):
         self.workspace_splitter.setStretchFactor(1, 3)
         self.workspace_splitter.setSizes([680, 340])
 
-        root.addWidget(self.workspace_splitter, stretch=1)
+        self.mode_stack = QStackedWidget()
+        self.mode_stack.addWidget(self.workspace_splitter)
+        self.classic_workspace = self._build_classic_workspace()
+        self.mode_stack.addWidget(self.classic_workspace)
+        self.mode_stack.setCurrentIndex(0)
+
+        root.addWidget(self.mode_stack, stretch=1)
 
         self._register_editor_shortcuts()
         self._sync_ui_state()
@@ -624,6 +664,15 @@ class EditorStudioPage(QWidget):
 
         layout.addStretch(1)
 
+        # Quick History access (reachable from all 33 Classic Processing workspaces and Canvas tools)
+        self.btn_history = _mk_btn(
+            "History",
+            "history",
+            "Open Edit History, Undo/Redo stack & revision jump list",
+        )
+        self.btn_history.clicked.connect(lambda: self.select_tool("history", switch_tab=True))
+        layout.addWidget(self.btn_history)
+
         # Handoff & Export group
         self.btn_send_to_toolbox = _mk_btn(
             "Send to Toolbox",
@@ -698,6 +747,8 @@ class EditorStudioPage(QWidget):
     def set_inspector_visible(self, visible: bool) -> None:
         """Show or collapse the right contextual Inspector while recovering canvas space."""
         self.inspector_panel.setVisible(visible)
+        if self._active_classic_page is not None:
+            self._active_classic_page.set_inspector_visible(visible)
         if hasattr(self, "btn_toggle_inspector"):
             self.btn_toggle_inspector.blockSignals(True)
             self.btn_toggle_inspector.setChecked(visible)
@@ -707,31 +758,202 @@ class EditorStudioPage(QWidget):
             insp_w = max(336, int(total_w * 0.34))
             self.workspace_splitter.setSizes([max(300, total_w - insp_w), insp_w])
 
+    def _build_classic_workspace(self) -> QWidget:
+        """Build the embedded 33-operation Dashboard-parity workspace bound to Editor's isolated ImageState."""
+        wrap = QWidget()
+        v_lay = QVBoxLayout(wrap)
+        v_lay.setContentsMargins(0, 0, 0, 0)
+        v_lay.setSpacing(0)
+
+        # Compact Editor Commit & Processing Scope Bar above the embedded Dashboard BaseToolPage
+        bar = QFrame()
+        bar.setObjectName("WorkflowBar")
+        b_lay = QHBoxLayout(bar)
+        b_lay.setContentsMargins(12, 6, 12, 6)
+        b_lay.setSpacing(10)
+
+        tag = QLabel("EDITOR PROCESSING")
+        tag.setObjectName("CategoryHeader")
+        tag.setStyleSheet("padding: 0px;")
+        b_lay.addWidget(tag)
+
+        self.classic_scope_group = QButtonGroup(self)
+        self.classic_scope_full_radio = QRadioButton("Entire Image")
+        self.classic_scope_sel_radio = QRadioButton("Selected Region")
+        self.classic_scope_full_radio.setChecked(True)
+        self.classic_scope_group.addButton(self.classic_scope_full_radio, 0)
+        self.classic_scope_group.addButton(self.classic_scope_sel_radio, 1)
+        self.classic_scope_full_radio.toggled.connect(self._on_classic_scope_toggled)
+        self.classic_scope_sel_radio.toggled.connect(self._on_classic_scope_toggled)
+        b_lay.addWidget(self.classic_scope_full_radio)
+        b_lay.addWidget(self.classic_scope_sel_radio)
+
+        self.classic_scope_hint = QLabel("Live preview is uncommitted — click Apply to commit to Editor History.")
+        self.classic_scope_hint.setObjectName("MutedText")
+        self.classic_scope_hint.setMinimumWidth(0)
+        self.classic_scope_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        b_lay.addWidget(self.classic_scope_hint, stretch=1)
+
+        self.btn_classic_cancel = QPushButton("Cancel Preview")
+        self.btn_classic_cancel.setProperty("variant", "compact")
+        self.btn_classic_cancel.setIcon(make_icon("x", PALETTE["text_primary"], 13))
+        self.btn_classic_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_classic_cancel.setToolTip("Discard uncommitted preview and keep committed document unchanged (Escape)")
+        self.btn_classic_cancel.clicked.connect(self.cancel_preview)
+        b_lay.addWidget(self.btn_classic_cancel)
+
+        self.btn_classic_apply = QPushButton("Apply to Document")
+        self.btn_classic_apply.setProperty("variant", "primary")
+        self.btn_classic_apply.setIcon(make_icon("check", PALETTE["accent_primary_text"], 13))
+        self.btn_classic_apply.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_classic_apply.setToolTip("Commit the processed output into EditorDocument History")
+        self.btn_classic_apply.clicked.connect(self.apply_classic_operation)
+        b_lay.addWidget(self.btn_classic_apply)
+
+        v_lay.addWidget(bar)
+
+        self.editor_tool_stack = QStackedWidget()
+        v_lay.addWidget(self.editor_tool_stack, stretch=1)
+        return wrap
+
+    def get_editor_tool_page(self, tool_id: str) -> BaseToolPage:
+        """Return (lazily creating if needed) Editor's embedded Dashboard BaseToolPage for ``tool_id``."""
+        page = self._editor_tool_pages.get(tool_id)
+        if page is not None:
+            return page
+        page = create_tool_page(tool_id, self._op_image_state, parent=self.editor_tool_stack)
+        page.configure_for_editor(on_open_image=self.open_image_dialog)
+        page.status_message.connect(self.status_message.emit)
+        page.result_changed.connect(
+            lambda has_res, tid=tool_id: self._on_classic_page_result_changed(tid, has_res)
+        )
+        self._editor_tool_pages[tool_id] = page
+        self.editor_tool_stack.addWidget(page)
+        return page
+
+    def _sync_op_image_state_from_doc(self, *, force: bool = False) -> None:
+        """Sync Editor's isolated ImageState from EditorDocument's committed working buffer."""
+        if not force and self._synced_doc_revision == self.document.revision:
+            return
+        self._synced_doc_revision = self.document.revision
+        working = self.document.get_working_image()
+        if working is None:
+            self._op_image_state.clear()
+            return
+        # Pass 3-ch BGR when 4-ch BGRA so all 33 Dashboard ops match Dashboard identically;
+        # _compose_classic_output preserves the original alpha channel for same-size results.
+        src_for_op = working[:, :, :3].copy() if (working.ndim == 3 and working.shape[2] == 4) else working.copy()
+        self._op_image_state.set_image(
+            src_for_op,
+            file_path=self.document.source_path or "editor_document.png",
+            source_kind="editor",
+        )
+
+    def _compose_classic_output(self, tool_id: str, raw_out: np.ndarray) -> tuple[np.ndarray, bool]:
+        """Preserve BGRA alpha and apply selection mask compositing when Selected Region is active."""
+        working = self.document.get_working_image()
+        if working is None:
+            return raw_out.copy(), False
+        out = raw_out.copy()
+        same_spatial = out.shape[:2] == working.shape[:2]
+        # Preserve original BGRA alpha channel when spatial dimensions match
+        if working.ndim == 3 and working.shape[2] == 4 and same_spatial:
+            if out.ndim == 2:
+                out = np.repeat(out[:, :, None], 3, axis=2)
+            if out.ndim == 3 and out.shape[2] == 3:
+                out = np.dstack([out, working[:, :, 3]])
+        spec = get_editor_operation(tool_id)
+        use_sel = bool(
+            spec.supports_selection
+            and same_spatial
+            and self.document.selection.is_active
+            and (self.classic_scope_sel_radio.isChecked() or self.scope_sel_radio.isChecked())
+        )
+        if use_sel:
+            mask = build_selection_mask(self.document.selection, working.shape[0], working.shape[1])
+            out = composite_with_mask(working, out, mask)
+        return out, use_sel
+
+    def _on_classic_scope_toggled(self) -> None:
+        use_sel = self.classic_scope_sel_radio.isChecked()
+        self.scope_sel_radio.blockSignals(True)
+        self.scope_full_radio.blockSignals(True)
+        self.scope_sel_radio.setChecked(use_sel)
+        self.scope_full_radio.setChecked(not use_sel)
+        self.scope_sel_radio.blockSignals(False)
+        self.scope_full_radio.blockSignals(False)
+        if self.mode_stack.currentIndex() == 1 and self._active_classic_page is not None:
+            self._on_classic_page_result_changed(
+                self._active_classic_page.tool_id,
+                self._active_classic_page.has_result(),
+            )
+
+    def _on_classic_page_result_changed(self, tool_id: str, has_res: bool) -> None:
+        if self._syncing_classic_preview:
+            return
+        if self._active_classic_page is None or self._active_classic_page.tool_id != tool_id:
+            return
+        if self.mode_stack.currentIndex() != 1:
+            return
+        spec = get_editor_operation(tool_id)
+        if not has_res or spec.is_analysis_only:
+            self.btn_classic_apply.setEnabled(False)
+            self.btn_classic_cancel.setEnabled(self.document.has_preview())
+            return
+        raw_out = self._active_classic_page.get_result_image()
+        if raw_out is None:
+            self.btn_classic_apply.setEnabled(False)
+            return
+        self._syncing_classic_preview = True
+        try:
+            final_out, used_sel = self._compose_classic_output(tool_id, raw_out)
+            scope_tag = "Selection" if used_sel else "Full"
+            self.document.set_preview(final_out, label=f"{spec.title} ({scope_tag})")
+            if used_sel:
+                self._active_classic_page.processed_viewer.set_image(final_out)
+            self.btn_classic_apply.setEnabled(self.document.has_image())
+            self.btn_classic_cancel.setEnabled(self.document.has_preview())
+            self._sync_status_strip()
+        finally:
+            self._syncing_classic_preview = False
+
+    def apply_classic_operation(self) -> bool:
+        """Commit the active embedded Dashboard operation output onto EditorDocument History."""
+        if not self.document.has_image():
+            return False
+        page = self._active_classic_page
+        if page is None:
+            page = self.get_editor_tool_page(self._current_tool_id)
+            self._active_classic_page = page
+        spec = get_editor_operation(page.tool_id)
+        if spec.is_analysis_only:
+            return False
+        self._sync_op_image_state_from_doc(force=False)
+        if not page.has_result():
+            if not page.run_operation(auto=False):
+                return False
+        raw_out = page.get_result_image()
+        if raw_out is None:
+            return False
+        final_out, used_sel = self._compose_classic_output(page.tool_id, raw_out)
+        scope_tag = "Selection" if used_sel else "Full"
+        label = f"{spec.title} ({scope_tag})"
+        self.document.commit_image(final_out, label=label)
+        self._invalidate_dft_cache()
+        self._sync_resize_spinboxes_from_doc()
+        self._refresh_canvas(reset_view=False)
+        self._sync_op_image_state_from_doc(force=True)
+        self._sync_ui_state()
+        self._update_op_metadata_and_bounds()
+        self.document_changed.emit()
+        self.status_message.emit(f"Applied {label}.")
+        return True
+
     def _build_center_area(self) -> QWidget:
         center = QWidget()
         layout = QVBoxLayout(center)
         layout.setContentsMargins(10, 8, 8, 8)
         layout.setSpacing(6)
-
-        # Inline non-blocking error banner (shown only on failure until dismissed)
-        self.error_banner = QFrame()
-        self.error_banner.setObjectName("InlineErrorBar")
-        e_layout = QHBoxLayout(self.error_banner)
-        e_layout.setContentsMargins(10, 6, 10, 6)
-        e_layout.setSpacing(8)
-        e_icon = QLabel()
-        e_icon.setPixmap(make_icon("alert", PALETTE["accent_error"], 15).pixmap(15, 15))
-        e_layout.addWidget(e_icon)
-        self.error_banner_label = QLabel("")
-        self.error_banner_label.setWordWrap(True)
-        self.error_banner_label.setStyleSheet("color: #FECDD3; font-weight: 600;")
-        e_layout.addWidget(self.error_banner_label, stretch=1)
-        self.btn_dismiss_error = QPushButton("Dismiss")
-        self.btn_dismiss_error.setProperty("variant", "compact")
-        self.btn_dismiss_error.clicked.connect(self.clear_error)
-        e_layout.addWidget(self.btn_dismiss_error)
-        self.error_banner.hide()
-        layout.addWidget(self.error_banner)
 
         # Uncommitted Preview Confirmation Bar
         self.preview_banner = QFrame()
@@ -2087,6 +2309,11 @@ class EditorStudioPage(QWidget):
     def shutdown(self, timeout_ms: int = 3000) -> None:
         """Stop Editor Studio timers, invalidate pending jobs, and wait for background workers."""
         self._stop_background_timers()
+        for page in self._editor_tool_pages.values():
+            if hasattr(page, "_auto_run_timer"):
+                page._auto_run_timer.stop()
+            if hasattr(page, "_debounce_timer"):
+                page._debounce_timer.stop()
         self._active_job_token += 1
         self._set_processing_state(False)
         QThreadPool.globalInstance().waitForDone(timeout_ms)
@@ -2133,6 +2360,7 @@ class EditorStudioPage(QWidget):
         self._sync_resize_spinboxes_from_doc()
         self.select_tool("pan", switch_tab=True)
         self._refresh_canvas(reset_view=True)
+        self._sync_op_image_state_from_doc(force=True)
         self._sync_ui_state()
         self._update_op_metadata_and_bounds()
         self._sync_noise_ui_metadata()
@@ -2212,6 +2440,8 @@ class EditorStudioPage(QWidget):
             self._invalidate_dft_cache()
             self._sync_resize_spinboxes_from_doc()
             self._refresh_canvas(reset_view=False)
+            if self.mode_stack.currentIndex() == 1:
+                self._sync_op_image_state_from_doc(force=True)
             self._sync_ui_state()
             self._update_op_metadata_and_bounds()
             self.document_changed.emit()
@@ -2234,6 +2464,8 @@ class EditorStudioPage(QWidget):
             self._invalidate_dft_cache()
             self._sync_resize_spinboxes_from_doc()
             self._refresh_canvas(reset_view=False)
+            if self.mode_stack.currentIndex() == 1:
+                self._sync_op_image_state_from_doc(force=True)
             self._sync_ui_state()
             self._update_op_metadata_and_bounds()
             self.document_changed.emit()
@@ -2256,6 +2488,8 @@ class EditorStudioPage(QWidget):
             self._invalidate_dft_cache()
             self._sync_resize_spinboxes_from_doc()
             self._refresh_canvas(reset_view=False)
+            if self.mode_stack.currentIndex() == 1:
+                self._sync_op_image_state_from_doc(force=True)
             self._sync_ui_state()
             self._update_op_metadata_and_bounds()
             self.document_changed.emit()
@@ -2287,6 +2521,8 @@ class EditorStudioPage(QWidget):
             self._invalidate_dft_cache()
             self._sync_resize_spinboxes_from_doc()
             self._refresh_canvas(reset_view=False)
+            if self.mode_stack.currentIndex() == 1:
+                self._sync_op_image_state_from_doc(force=True)
             self._sync_ui_state()
             self._update_op_metadata_and_bounds()
             self.document_changed.emit()
@@ -2316,6 +2552,8 @@ class EditorStudioPage(QWidget):
         self._sync_free_rotate_controls(0.0)
         self._sync_resize_spinboxes_from_doc()
         self._refresh_canvas(reset_view=False)
+        if self.mode_stack.currentIndex() == 1:
+            self._sync_op_image_state_from_doc(force=True)
         self._sync_ui_state()
         self._update_op_metadata_and_bounds()
         self.document_changed.emit()
@@ -2366,19 +2604,35 @@ class EditorStudioPage(QWidget):
         canvas_mode: CanvasTool = key if key in ("pan", "crop", "select") else "pan"  # type: ignore[assignment]
         self.canvas.set_tool_mode(canvas_mode)
 
-        if key in _TOOL_STACK_INDEX:
-            self._last_tool_tab_key = key
-            self.tool_props_stack.setCurrentIndex(_TOOL_STACK_INDEX[key])
-            if key == "noise":
-                self._sync_noise_ui_metadata()
-            if key == "ops":
-                self._sync_op_compatibility_ui()
-            if switch_tab:
-                self.inspector_tabs.setCurrentIndex(_TAB_TOOL)
-        elif key == "adjust" and switch_tab:
-            self.inspector_tabs.setCurrentIndex(_TAB_ADJUST)
-        elif key == "history" and switch_tab:
-            self.inspector_tabs.setCurrentIndex(_TAB_HISTORY)
+        if key == "ops":
+            self._sync_op_image_state_from_doc(force=False)
+            page = self.get_editor_tool_page(self._current_tool_id)
+            if self._active_classic_page is not None and self._active_classic_page is not page:
+                self._active_classic_page.on_page_deactivated()
+            self._active_classic_page = page
+            self.editor_tool_stack.setCurrentWidget(page)
+            self.mode_stack.setCurrentIndex(1)
+            if hasattr(self, "btn_toggle_inspector"):
+                page.set_inspector_visible(self.btn_toggle_inspector.isChecked())
+            self._sync_op_compatibility_ui()
+            page.on_page_activated()
+            if page.has_result():
+                self._on_classic_page_result_changed(page.tool_id, True)
+        else:
+            if self._active_classic_page is not None:
+                self._active_classic_page.on_page_deactivated()
+            self.mode_stack.setCurrentIndex(0)
+            if key in _TOOL_STACK_INDEX:
+                self._last_tool_tab_key = key
+                self.tool_props_stack.setCurrentIndex(_TOOL_STACK_INDEX[key])
+                if key == "noise":
+                    self._sync_noise_ui_metadata()
+                if switch_tab:
+                    self.inspector_tabs.setCurrentIndex(_TAB_TOOL)
+            elif key == "adjust" and switch_tab:
+                self.inspector_tabs.setCurrentIndex(_TAB_ADJUST)
+            elif key == "history" and switch_tab:
+                self.inspector_tabs.setCurrentIndex(_TAB_HISTORY)
 
         self._sync_external_nav_highlight()
         self._sync_status_strip()
@@ -2466,6 +2720,8 @@ class EditorStudioPage(QWidget):
         self._on_left_tool_selected("pan")
         self._sync_resize_spinboxes_from_doc()
         self._refresh_canvas(reset_view=False)
+        if self.mode_stack.currentIndex() == 1:
+            self._sync_op_image_state_from_doc(force=True)
         self._sync_ui_state()
         self._update_op_metadata_and_bounds()
         self.document_changed.emit()
@@ -2498,6 +2754,8 @@ class EditorStudioPage(QWidget):
         self._invalidate_dft_cache()
         self._sync_resize_spinboxes_from_doc()
         self._refresh_canvas(reset_view=False)
+        if self.mode_stack.currentIndex() == 1:
+            self._sync_op_image_state_from_doc(force=True)
         self._sync_ui_state()
         self._update_op_metadata_and_bounds()
         self.document_changed.emit()
@@ -2559,6 +2817,8 @@ class EditorStudioPage(QWidget):
         self._sync_free_rotate_controls(0.0)
         self._sync_resize_spinboxes_from_doc()
         self._refresh_canvas(reset_view=False)
+        if self.mode_stack.currentIndex() == 1:
+            self._sync_op_image_state_from_doc(force=True)
         self._sync_ui_state()
         self._update_op_metadata_and_bounds()
         self.document_changed.emit()
@@ -2816,6 +3076,8 @@ class EditorStudioPage(QWidget):
             self.select_operation("traditional_filter", switch_tab=True)
         else:
             self.select_tool("ops", switch_tab=True)
+        if self.classic_scope_sel_radio.isEnabled():
+            self.classic_scope_sel_radio.setChecked(True)
         if self.scope_sel_radio.isEnabled():
             self.scope_sel_radio.setChecked(True)
 
@@ -3128,15 +3390,8 @@ class EditorStudioPage(QWidget):
         self.op_details_box.setVisible(expanded)
 
     def select_operation(self, tool_id: str, *, switch_tab: bool = True) -> None:
-        """Select a Classic Processing operation and configure it in the Tool Inspector (no auto-run).
-
-        Operations consolidated into a primary Editor tool (``flipping`` -> Geometry ``flip``)
-        route to that canonical tool while ``execute_editor_operation`` keeps accepting their ID.
-        """
-        spec = get_editor_operation(tool_id)
-        if spec.consolidated_into is not None:
-            self.select_tool(spec.consolidated_into, switch_tab=switch_tab)
-            return
+        """Select any of the 33 Classic Processing operations with full Dashboard parity in Editor."""
+        get_editor_operation(tool_id)
         changed = str(tool_id) != self._current_tool_id
         if changed and self._active_rail_tool == "ops":
             self._clear_uncommitted_preview_only()
@@ -3145,8 +3400,6 @@ class EditorStudioPage(QWidget):
             self._populate_operation_params(self._current_tool_id)
         self._sync_op_compatibility_ui()
         self.select_tool("ops", switch_tab=switch_tab)
-        if hasattr(self, "tool_tab_scroll"):
-            self.tool_tab_scroll.verticalScrollBar().setValue(0)
 
     def open_operation_detail(self, tool_id: str, *, switch_tab: bool = True) -> None:
         """Backward-compatible alias for :meth:`select_operation`."""
@@ -3370,26 +3623,31 @@ class EditorStudioPage(QWidget):
         else:
             self.op_notice_label.hide()
 
-        # Selection compatibility gating
+        # Selection compatibility gating (synced across both Classic Commit Bar and Inspector radios)
         has_sel = self.document.selection.is_active
         can_select_scope = spec.supports_selection and has_sel
         self.scope_sel_radio.setEnabled(can_select_scope)
+        self.classic_scope_sel_radio.setEnabled(can_select_scope)
         if not spec.supports_selection:
             self.scope_full_radio.setChecked(True)
-            self.op_scope_hint.setText(f"Full Image Only: {spec.selection_disabled_reason}")
+            self.classic_scope_full_radio.setChecked(True)
+            hint_txt = f"Full Image Only: {spec.selection_disabled_reason}"
         elif not has_sel:
             self.scope_full_radio.setChecked(True)
-            self.op_scope_hint.setText(
-                "Supports Selected Region: activate Selection (M) on canvas to mask a region."
-            )
+            self.classic_scope_full_radio.setChecked(True)
+            hint_txt = "Supports Selected Region: activate Selection (M) on canvas to mask a region."
         else:
-            self.op_scope_hint.setText("Selection active: choose Entire Image or Selected Region.")
+            hint_txt = "Selection active: choose Entire Image or Selected Region."
+        self.op_scope_hint.setText(hint_txt)
+        self.classic_scope_hint.setText(hint_txt)
 
         has_img = self.document.has_image()
         self.btn_op_preview.setText("Inspect" if spec.is_analysis_only else "Preview")
         self.btn_op_preview.setEnabled(has_img and not self._is_processing)
         self.btn_op_apply.setEnabled(has_img and not spec.is_analysis_only and not self._is_processing)
         self.btn_op_cancel.setEnabled(has_img and self.document.has_preview())
+        self.btn_classic_apply.setEnabled(has_img and not spec.is_analysis_only and not self._is_processing)
+        self.btn_classic_cancel.setEnabled(has_img and self.document.has_preview())
 
     def collect_operation_params(self) -> dict[str, Any]:
         """Read current dynamic parameter widget values for the active Editor operation."""

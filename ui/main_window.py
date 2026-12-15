@@ -969,8 +969,8 @@ class MainWindow(QMainWindow):
                 tool_id="editor_studio",
                 title="Editor Studio",
                 category="Editor Studio",
-                subtitle="Independent interactive editor with Geometry, Adjustments, Noise, and 24 Classic Processing ops",
-                keywords="editor studio interactive crop rotate flip resize selection adjustments noise undo redo classic processing",
+                subtitle="Independent interactive editor with Geometry, Adjustments, Noise, and all 33 Classic Processing ops",
+                keywords="editor studio interactive crop rotate flip resize selection adjustments noise undo redo classic processing 33",
             ),
             *[
                 ToolSearchEntry(
