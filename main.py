@@ -523,7 +523,7 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
             models_ok and stable_seed_ok and resample_ok and apply_exact_ok and noise_undo_ok and noise_sel_alpha_ok
         )
 
-        # Unified LEFT Sidebar Classic Processing (9 Dashboard categories, consolidated Flipping, Tool Inspector)
+        # Unified LEFT Sidebar Classic Processing (9 Dashboard categories, all 33 operations with full parity)
         from editor.operation_adapter import (
             EDITOR_DASHBOARD_CATEGORIES,
             list_operations_by_dashboard_category,
@@ -534,23 +534,19 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
         editor_sidebar_categories_verified = bool(
             tuple(window._editor_cat_headers.keys()) == tuple(c.key for c in CATEGORIES)
             and tuple(g.title for g, _ in sidebar_grouped) == tuple(c.title for c in CATEGORIES)
-            and [len(ops) for _, ops in sidebar_grouped] == [3, 4, 2, 5, 4, 5, 1, 0, 0]
-            and len(window._editor_op_buttons) == 24
-            and not window.is_editor_category_expanded("morphology")
-            and not window.is_editor_category_expanded("segmentation")
+            and [len(ops) for _, ops in sidebar_grouped] == [3, 5, 2, 5, 8, 5, 1, 2, 2]
+            and len(window._editor_op_buttons) == 33
         )
         editor_duplicate_navigation_removed = bool(
             "ops" not in window._editor_nav_buttons
-            and "flipping" not in window._editor_op_buttons
             and ed_page.inspector_tabs.count() == 3
             and not hasattr(ed_page, "ops_view_stack")
             and hasattr(ed_page, "btn_flip_both")
         )
         editor_ops_mapping_verified = bool(
-            len(EDITOR_OPERATIONS) == 25
+            len(EDITOR_OPERATIONS) == 33
             and len(EDITOR_DASHBOARD_CATEGORIES) == 9
-            and [len(g.tool_ids) for g in EDITOR_DASHBOARD_CATEGORIES] == [3, 5, 2, 5, 4, 5, 1, 0, 0]
-            and EDITOR_OPERATIONS["flipping"].consolidated_into == "flip"
+            and [len(g.tool_ids) for g in EDITOR_DASHBOARD_CATEGORIES] == [3, 5, 2, 5, 8, 5, 1, 2, 2]
         )
 
         window.navigate_to("editor_studio")
@@ -562,33 +558,32 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
         window.sidebar_search_input.clear()
         app.processEvents()
 
+        window._editor_op_buttons["dilation"].click()
+        app.processEvents()
+        dil_ed_page = ed_page.get_editor_tool_page("dilation")
+        ops_detail_ok = bool(
+            ed_page.mode_stack.currentIndex() == 1
+            and ed_page.current_operation_id == "dilation"
+            and dil_ed_page.inspector_tabs.count() == 3
+            and dil_ed_page.binary_viewer.has_image()  # type: ignore[attr-defined]
+        )
         window._editor_op_buttons["rotation"].click()
         app.processEvents()
-        ops_detail_ok = bool(
-            ed_page.inspector_tabs.currentIndex() == 0
-            and ed_page.tool_props_stack.currentIndex() == 7
-            and ed_page.current_operation_id == "rotation"
-        )
-        ops_gate_ok = not ed_page.scope_sel_radio.isEnabled()
-        ed_page.btn_toggle_op_details.setChecked(True)
-        ops_formula_ok = not ed_page.op_details_box.isHidden()
-        ed_page.btn_toggle_op_details.setChecked(False)
+        ops_gate_ok = not ed_page.classic_scope_sel_radio.isEnabled()
 
         window._editor_op_buttons["negative"].click()
         app.processEvents()
         ops_run_ok = (
             ed_page.current_operation_id == "negative"
-            and ed_page.preview_selected_operation()
-            and ed_page.apply_preview()
+            and ed_page.apply_classic_operation()
         )
-        # Verify consolidated flipping ID routes cleanly to Geometry Flip tool (stack 3)
-        ed_page.select_operation("flipping")
-        flip_route_ok = ed_page.tool_props_stack.currentIndex() == 3
+        ed_page.select_tool("flip")
+        flip_route_ok = ed_page.mode_stack.currentIndex() == 0 and ed_page.tool_props_stack.currentIndex() == 3
         ed_page.btn_flip_both.click()
         flip_both_ok = ed_page.document.current_label == "Flip Both Axes"
 
         editor_tool_inspector_verified = bool(
-            ops_detail_ok and ops_gate_ok and ops_formula_ok and ops_run_ok and flip_route_ok and flip_both_ok
+            ops_detail_ok and ops_gate_ok and ops_run_ok and flip_route_ok and flip_both_ok
         )
         editor_ops_navigation_verified = bool(
             editor_sidebar_categories_verified and ops_search_ok and editor_tool_inspector_verified
@@ -598,6 +593,7 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
             ed_isolated
             and np.array_equal(window.image_state.get_image(), tb_after_send)
             and ed_page.document.has_image()
+            and ed_page._op_image_state is not window.image_state
         )
 
         editor_studio_verified = bool(

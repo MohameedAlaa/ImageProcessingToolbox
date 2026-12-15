@@ -250,7 +250,7 @@ def test_noise_gui_stable_seed_preview_to_apply_selection_undo_redo_and_async(
     # Protected counts: Noise is standalone Editor feature, never #34 academic or #26 adapter op
     assert len(CATEGORIES) == 9
     assert len(window.tool_ids) == 33
-    assert len(EDITOR_OPERATIONS) == 25
+    assert len(EDITOR_OPERATIONS) == 33
     assert "noise" not in window.tool_ids
     assert "noise" not in EDITOR_OPERATIONS
     assert set(NOISE_TYPES) == set(NOISE_MODEL_SPECS.keys())

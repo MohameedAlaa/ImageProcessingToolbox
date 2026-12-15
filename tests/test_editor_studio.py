@@ -58,9 +58,15 @@ from operations.intensity import (
     negative,
     power_gamma,
 )
+from operations.morphology import dilation, erosion
+from operations.segmentation import log_segmentation, threshold_segmentation
 from operations.smoothing import (
     circular_filter,
     cone_filter,
+    gaussian_filter,
+    max_filter,
+    median_filter,
+    min_filter,
     pyramidal_filter,
     traditional_filter,
 )
@@ -198,6 +204,22 @@ def test_editor_25_operations_exact_equivalence_with_toolbox(tool_id: str) -> No
             assert np.array_equal(ed_res.output_image, circular_filter.apply(img))
         elif tool_id == "cone_filter":
             assert np.array_equal(ed_res.output_image, cone_filter.apply(img))
+        elif tool_id == "gaussian_filter":
+            assert np.array_equal(ed_res.output_image, gaussian_filter.apply(img))
+        elif tool_id == "median_filter":
+            assert np.array_equal(ed_res.output_image, median_filter.apply(img))
+        elif tool_id == "min_filter":
+            assert np.array_equal(ed_res.output_image, min_filter.apply(img))
+        elif tool_id == "max_filter":
+            assert np.array_equal(ed_res.output_image, max_filter.apply(img))
+        elif tool_id == "dilation":
+            assert np.array_equal(ed_res.output_image, dilation.apply_detailed(img)["output_image"])
+        elif tool_id == "erosion":
+            assert np.array_equal(ed_res.output_image, erosion.apply_detailed(img)["output_image"])
+        elif tool_id == "log_segmentation":
+            assert np.array_equal(ed_res.output_image, log_segmentation.apply_detailed(img)["output_image"])
+        elif tool_id == "threshold_segmentation":
+            assert np.array_equal(ed_res.output_image, threshold_segmentation.apply_detailed(img)["output_image"])
         elif tool_id == "laplacian":
             assert np.array_equal(ed_res.output_image, laplacian.apply(img))
         elif tool_id == "sobel_horizontal":
@@ -432,12 +454,12 @@ def test_editor_undo_redo_reset_export_and_toolbox_roundtrip(
     assert tb_after is not None and tb_after.shape == (100, 80, 3)
     assert np.array_equal(doc.get_working_image(), rotated_editor)
 
-    # 5. Verify Editor Studio never auto-executes unselected/navigated tools silently
+    # 5. Verify Editor Studio never auto-commits unselected/navigated tools silently
     ed.load_image_array(bgr, "no_autorun.png")
     ed.select_operation("negative")
     qt_app.processEvents()
     assert ed.document.history_count == 1
-    assert ed.document.has_preview() is False
+    assert np.array_equal(ed.document.get_working_image(), bgr)
 
     window.close()
 
@@ -532,8 +554,8 @@ def test_editor_exhaustive_controls_contextual_workflow_history_and_export(
     ed.tool_rail_buttons["adjust"].click()
     assert ed.inspector_tabs.currentIndex() == 1
     ed.op_nav_buttons["traditional_filter"].click()
-    assert ed.inspector_tabs.currentIndex() == 0
-    assert ed.tool_props_stack.currentIndex() == 7
+    assert ed.mode_stack.currentIndex() == 1
+    assert ed.current_operation_id == "traditional_filter"
 
     # 3. Canvas Mouse Selection + Move + Resize + Invert + Feather + Clear + Persistence across tools
     ed.tool_rail_buttons["select"].click()
@@ -563,9 +585,9 @@ def test_editor_exhaustive_controls_contextual_workflow_history_and_export(
     assert ed.document.selection.is_active is True
     ed.tool_rail_buttons["select"].click()
     ed.btn_use_sel_ops.click()
-    assert ed.inspector_tabs.currentIndex() == 0
-    assert ed.tool_props_stack.currentIndex() == 7
-    assert ed.scope_sel_radio.isChecked() is True
+    assert ed.mode_stack.currentIndex() == 1
+    assert ed.classic_scope_sel_radio.isChecked() is True
+    ed.select_tool("select")
     ed.btn_clear_sel.click()
     assert ed.document.selection.is_active is False
 
@@ -652,7 +674,7 @@ def test_editor_exhaustive_controls_contextual_workflow_history_and_export(
     ed.btn_apply_adjust.click()
     assert ed.document.history_count == 7
 
-    # 7. Left-Sidebar Classic Processing Selection, Details Toggle, Parameters Reset, Preview, Apply, Cancel
+    # 7. Left-Sidebar Classic Processing Selection (full Dashboard page), Cancel & Apply
     assert len(search_editor_operations("sobel")) == 4
     window.sidebar_search_input.setText("clahe")
     qt_app.processEvents()
@@ -661,22 +683,21 @@ def test_editor_exhaustive_controls_contextual_workflow_history_and_export(
     qt_app.processEvents()
     window._editor_op_buttons["ideal_low_pass_dft"].click()
     qt_app.processEvents()
-    assert ed.inspector_tabs.currentIndex() == 0
-    assert ed.tool_props_stack.currentIndex() == 7
-    ed.btn_toggle_op_details.click()
-    assert ed.op_details_label.isVisible() is True
-    ed._param_widgets["cutoff_radius"][1][0].setValue(18)
-    ed.btn_op_reset_params.click()
-    assert ed._param_widgets["cutoff_radius"][1][0].value() == 30
-    ed.btn_op_preview.click()
+    assert ed.mode_stack.currentIndex() == 1
+    dft_page = ed.get_editor_tool_page("ideal_low_pass_dft")
+    assert dft_page.inspector_tabs.count() == 3
+    dft_page.apply_cutoff(18)  # type: ignore[attr-defined]
+    dft_page.reset_parameters()
     assert ed.document.has_preview() is True
-    ed.btn_op_cancel.click()
+    ed.btn_classic_cancel.click()
     assert ed.document.has_preview() is False
-    ed.btn_op_apply.click()
+    ed.btn_classic_apply.click()
     assert ed.document.history_count == 8
 
     # 8. History Panel list, direct click jump, Undo/Redo, Before/After & Escape priority
-    ed.inspector_tabs.setCurrentIndex(2)
+    ed.select_tool("history")
+    assert ed.mode_stack.currentIndex() == 0
+    assert ed.inspector_tabs.currentIndex() == 2
     assert ed.history_list.count() == ed.document.history_count
     assert ed.jump_to_history(1) is True
     assert ed.document.history_index == 1 and ed.document.can_redo() is True
@@ -739,6 +760,8 @@ def test_editor_exhaustive_controls_contextual_workflow_history_and_export(
 
     ed.load_image_array(_make_rich_bgr(200, 260), "async_test.png")
     ed.select_operation("pyramidal_filter")
+    ed.cancel_preview()
+    assert ed.document.has_preview() is False
     stale_token = ed.preview_selected_operation_async()
     assert stale_token is not None
     ed._active_job_token += 10  # Supersede before completion callback runs

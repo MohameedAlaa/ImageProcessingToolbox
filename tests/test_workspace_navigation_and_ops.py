@@ -56,7 +56,7 @@ def test_three_workspace_switcher_contextual_sidebars_and_state_isolation(
     )
     assert len(CATEGORIES) == 9
     assert len(window.tool_ids) == 33
-    assert len(EDITOR_OPERATIONS) == 25
+    assert len(EDITOR_OPERATIONS) == 33
 
     # 2. Dashboard contextual sidebar has 9 collapsible categories & 33 tools
     assert window.active_workspace == "dashboard"
@@ -84,8 +84,7 @@ def test_three_workspace_switcher_contextual_sidebars_and_state_isolation(
     }
     assert "ops" not in window._editor_nav_buttons
     assert window.editor_page.tool_rail_buttons == window._editor_nav_buttons
-    assert len(window._editor_op_buttons) == 24
-    assert "flipping" not in window._editor_op_buttons
+    assert len(window._editor_op_buttons) == 33
     assert window.editor_page.op_nav_buttons == window._editor_op_buttons
     # Contextual filter finds Noise by Gaussian keyword & Classic op by DFT keyword
     window.sidebar_search_input.setText("gaussian")
@@ -175,14 +174,14 @@ def test_inspector_routing_global_search_and_ops_redesign(qt_app: QApplication) 
     assert ed._active_rail_tool == "noise"
     assert ed.tool_props_stack.currentIndex() == 6
 
-    # 3. Unified LEFT Sidebar Classic Processing: 9 Dashboard categories (24 distinct ops, 25 total IDs)
+    # 3. Unified LEFT Sidebar Classic Processing: 9 Dashboard categories (all 33 ops with full parity)
     grouped = list_operations_by_category()
-    assert len(grouped) == 7
-    assert sum(len(v) for v in grouped.values()) == 25
+    assert len(grouped) == 9
+    assert sum(len(v) for v in grouped.values()) == 33
     assert len(EDITOR_DASHBOARD_CATEGORIES) == 9
-    assert [len(g.tool_ids) for g in EDITOR_DASHBOARD_CATEGORIES] == [3, 5, 2, 5, 4, 5, 1, 0, 0]
+    assert [len(g.tool_ids) for g in EDITOR_DASHBOARD_CATEGORIES] == [3, 5, 2, 5, 8, 5, 1, 2, 2]
     assert tuple(window._editor_cat_headers.keys()) == tuple(c.key for c in CATEGORIES)
-    assert [len(window._editor_cat_tool_ids[c.key]) for c in CATEGORIES] == [3, 4, 2, 5, 4, 5, 1, 0, 0]
+    assert [len(window._editor_cat_tool_ids[c.key]) for c in CATEGORIES] == [3, 5, 2, 5, 8, 5, 1, 2, 2]
     assert not hasattr(ed, "ops_view_stack")
 
     assert len(search_editor_operations("sobel edge")) >= 3
@@ -194,21 +193,17 @@ def test_inspector_routing_global_search_and_ops_redesign(qt_app: QApplication) 
     assert visible_ops == ["ideal_low_pass_dft"]
     window._editor_op_buttons["ideal_low_pass_dft"].click()
     qt_app.processEvents()
-    assert ed.inspector_tabs.currentIndex() == 0
-    assert ed.tool_props_stack.currentIndex() == 7
-    assert "Ideal Low-Pass Filter (DFT)" in ed.op_selected_title.text()
+    assert ed.mode_stack.currentIndex() == 1
+    dft_ed_page = ed.get_editor_tool_page("ideal_low_pass_dft")
+    assert dft_ed_page.inspector_tabs.count() == 3
     assert window._editor_op_buttons["ideal_low_pass_dft"].property("active") == "true"
-
-    ed.btn_toggle_op_details.click()
-    assert not ed.op_details_box.isHidden()
-    ed.btn_toggle_op_details.click()
 
     window.sidebar_search_input.clear()
     qt_app.processEvents()
     visible_after_clear = [tid for tid, btn in window._editor_op_buttons.items() if not btn.isHidden()]
-    assert len(visible_after_clear) == 24
+    assert len(visible_after_clear) == 33
 
-    # 4. Zero overflow across ALL 4 resolutions with Noise & expanded Classic Formula details
+    # 4. Zero overflow across ALL 4 resolutions with Noise & embedded Classic Dashboard page
     for w, h in ((1180, 740), (1366, 768), (1600, 900), (1920, 1080)):
         window.resize(w, h)
         window.navigate_to("editor_studio")
@@ -221,12 +216,15 @@ def test_inspector_routing_global_search_and_ops_redesign(qt_app: QApplication) 
                 f"Noise {nt} overflowed at {w}x{h}"
             )
         ed.select_operation("histogram_equalization")
-        ed.btn_toggle_op_details.setChecked(True)
         qt_app.processEvents()
-        sa_ops = ed.inspector_tabs.currentWidget()
-        assert sa_ops.widget().width() <= sa_ops.viewport().width(), (  # type: ignore[union-attr]
-            f"Classic Detail panel overflowed at {w}x{h}"
-        )
+        eq_page = ed.get_editor_tool_page("histogram_equalization")
+        for tab_idx in range(3):
+            eq_page.inspector_tabs.setCurrentIndex(tab_idx)
+            qt_app.processEvents()
+            sa_ops = eq_page.inspector_tabs.currentWidget()
+            assert sa_ops.widget().width() <= sa_ops.viewport().width(), (  # type: ignore[union-attr]
+                f"Classic page tab {tab_idx} overflowed at {w}x{h}"
+            )
         assert ed.btn_toggle_inspector.geometry().right() <= ed.width(), (
             f"Editor toolbar overflowed at {w}x{h}"
         )
