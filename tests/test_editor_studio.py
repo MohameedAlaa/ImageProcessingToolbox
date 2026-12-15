@@ -554,7 +554,8 @@ def test_editor_exhaustive_controls_contextual_workflow_history_and_export(
     ed.tool_rail_buttons["adjust"].click()
     assert ed.inspector_tabs.currentIndex() == 1
     ed.op_nav_buttons["traditional_filter"].click()
-    assert ed.mode_stack.currentIndex() == 1
+    assert ed.canvas.isVisible() is True
+    assert ed.inspector_stack.currentIndex() == 2
     assert ed.current_operation_id == "traditional_filter"
 
     # 3. Canvas Mouse Selection + Move + Resize + Invert + Feather + Clear + Persistence across tools
@@ -585,7 +586,8 @@ def test_editor_exhaustive_controls_contextual_workflow_history_and_export(
     assert ed.document.selection.is_active is True
     ed.tool_rail_buttons["select"].click()
     ed.btn_use_sel_ops.click()
-    assert ed.mode_stack.currentIndex() == 1
+    assert ed.canvas.isVisible() is True
+    assert ed.inspector_stack.currentIndex() == 2
     assert ed.classic_scope_sel_radio.isChecked() is True
     ed.select_tool("select")
     ed.btn_clear_sel.click()
@@ -683,7 +685,8 @@ def test_editor_exhaustive_controls_contextual_workflow_history_and_export(
     qt_app.processEvents()
     window._editor_op_buttons["ideal_low_pass_dft"].click()
     qt_app.processEvents()
-    assert ed.mode_stack.currentIndex() == 1
+    assert ed.canvas.isVisible() is True
+    assert ed.inspector_stack.currentIndex() == 2
     dft_page = ed.get_editor_tool_page("ideal_low_pass_dft")
     assert dft_page.inspector_tabs.count() == 3
     dft_page.apply_cutoff(18)  # type: ignore[attr-defined]
@@ -696,7 +699,8 @@ def test_editor_exhaustive_controls_contextual_workflow_history_and_export(
 
     # 8. History Panel list, direct click jump, Undo/Redo, Before/After & Escape priority
     ed.select_tool("history")
-    assert ed.mode_stack.currentIndex() == 0
+    assert ed.canvas.isVisible() is True
+    assert ed.inspector_stack.currentIndex() == 1
     assert ed.inspector_tabs.currentIndex() == 2
     assert ed.history_list.count() == ed.document.history_count
     assert ed.jump_to_history(1) is True

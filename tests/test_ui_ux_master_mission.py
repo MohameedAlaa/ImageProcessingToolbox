@@ -150,7 +150,8 @@ def test_editor_ops_9_category_accordion_state_and_isolation(qt_app: QApplicatio
     rev_before = ed.document.revision
     window._editor_op_buttons["grayscale_conversion"].click()
     qt_app.processEvents()
-    assert ed.mode_stack.currentIndex() == 1
+    assert ed.canvas.isVisible() is True
+    assert ed.inspector_stack.currentIndex() == 2
     assert ed.document.revision == rev_before
     assert ed.document.history_count == 1
     assert window._breadcrumb_label.toolTip() == "Editor Studio / Grayscale Conversion"
@@ -178,7 +179,8 @@ def test_editor_ops_9_category_accordion_state_and_isolation(qt_app: QApplicatio
     # Geometry Flip exposes Horizontal, Vertical, and Both Axes 180°
     ed.select_tool("flip")
     qt_app.processEvents()
-    assert ed.mode_stack.currentIndex() == 0
+    assert ed.canvas.isVisible() is True
+    assert ed.inspector_stack.currentIndex() == 1
     assert ed.tool_props_stack.currentIndex() == 3
     ed.btn_flip_both.click()
     assert ed.document.current_label == "Flip Both Axes"

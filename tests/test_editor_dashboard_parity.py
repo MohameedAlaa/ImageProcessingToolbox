@@ -110,16 +110,18 @@ def test_dashboard_vs_editor_exact_pixel_and_inspector_parity_all_33(
     dash_out = dash_page.get_result_image()
 
     # Load identical image into Editor Studio (completely separate ImageState & EditorDocument)
+    window.navigate_to("editor_studio")
     ed = window.editor_page
     ed.load_image_array(src.copy(), "editor_parity.png")
     ed.select_operation(tool_id)
     qt_app.processEvents()
 
-    assert ed.mode_stack.currentIndex() == 1
+    assert not hasattr(ed, "mode_stack")
+    assert ed.canvas.isVisible() is True
+    assert ed.inspector_stack.currentIndex() == 2
     ed_tool_page = ed.get_editor_tool_page(tool_id)
     assert ed_tool_page._image_state is ed._op_image_state
     assert ed_tool_page._image_state is not window.image_state
-    assert ed_tool_page.original_viewer.has_image() is True
     assert ed_tool_page.inspector_tabs.count() == 3
     assert [ed_tool_page.inspector_tabs.tabText(i) for i in range(3)] == [
         "Parameters",
@@ -239,5 +241,39 @@ def test_editor_special_modes_intermediate_stages_and_selection_compositing(
     out_bgra = ed.document.get_working_image()
     assert out_bgra is not None and out_bgra.shape == bgra.shape
     assert np.array_equal(out_bgra[:, :, 3], bgra[:, :, 3])
+
+    # 5. Single-Canvas Invariants, Before/After, On-Demand Stages & Zero Double-Apply
+    ed.load_image_array(src.copy(), "single_canvas.png")
+    ed.select_operation("dilation")
+    qt_app.processEvents()
+    assert not hasattr(ed, "mode_stack")
+    assert ed.canvas.isVisible() is True
+    assert ed.inspector_stack.currentIndex() == 2
+    assert ed.document.has_preview() is True
+    rev_before_ba = ed.document.revision
+    ed.btn_before_after.click()
+    assert ed.canvas._before_after is True
+    assert ed.document.revision == rev_before_ba
+    ed.btn_before_after.click()
+    assert ed.canvas._before_after is False
+    assert ed.btn_classic_stages_toggle.isVisible() is True
+    assert ed.classic_stages_frame.isVisible() is False
+    ed.btn_classic_stages_toggle.click()
+    qt_app.processEvents()
+    assert ed.classic_stages_frame.isVisible() is True
+    ed.btn_classic_stages_toggle.click()
+    qt_app.processEvents()
+    assert ed.apply_classic_operation() is True
+    assert ed.document.has_preview() is False
+    assert ed.document.history_count == 2
+    assert ed.undo() is True
+    assert ed.document.has_preview() is False
+    assert ed.redo() is True
+    assert ed.document.has_preview() is False
+    ed.select_operation("negative")
+    qt_app.processEvents()
+    assert ed.btn_classic_stages_toggle.isVisible() is False
+    ed.cancel_preview()
+    assert ed.document.has_preview() is False
 
     window.close()

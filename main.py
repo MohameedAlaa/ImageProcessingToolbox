@@ -562,9 +562,12 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
         app.processEvents()
         dil_ed_page = ed_page.get_editor_tool_page("dilation")
         ops_detail_ok = bool(
-            ed_page.mode_stack.currentIndex() == 1
+            not hasattr(ed_page, "mode_stack")
+            and ed_page.canvas.isVisible()
+            and ed_page.inspector_stack.currentIndex() == 2
             and ed_page.current_operation_id == "dilation"
             and dil_ed_page.inspector_tabs.count() == 3
+            and ed_page.btn_classic_stages_toggle.isVisible()
             and dil_ed_page.binary_viewer.has_image()  # type: ignore[attr-defined]
         )
         window._editor_op_buttons["rotation"].click()
@@ -576,11 +579,20 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
         ops_run_ok = (
             ed_page.current_operation_id == "negative"
             and ed_page.apply_classic_operation()
+            and not ed_page.document.has_preview()
         )
         ed_page.select_tool("flip")
-        flip_route_ok = ed_page.mode_stack.currentIndex() == 0 and ed_page.tool_props_stack.currentIndex() == 3
+        flip_route_ok = ed_page.inspector_stack.currentIndex() == 1 and ed_page.tool_props_stack.currentIndex() == 3
         ed_page.btn_flip_both.click()
         flip_both_ok = ed_page.document.current_label == "Flip Both Axes"
+
+        editor_single_canvas_verified = bool(
+            not hasattr(ed_page, "mode_stack")
+            and ed_page.canvas.isVisible()
+            and ops_detail_ok
+            and ops_run_ok
+            and flip_route_ok
+        )
 
         editor_tool_inspector_verified = bool(
             ops_detail_ok and ops_gate_ok and ops_run_ok and flip_route_ok and flip_both_ok
@@ -907,6 +919,7 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
             "editor_screenshot_path": editor_shot_saved,
             "workspace_navigation_verified": ws_nav_ok,
             "editor_redesign_verified": editor_redesign_verified,
+            "editor_single_canvas_verified": editor_single_canvas_verified,
             "editor_sidebar_categories_verified": editor_sidebar_categories_verified,
             "editor_ops_navigation_verified": editor_ops_navigation_verified,
             "editor_ops_mapping_verified": editor_ops_mapping_verified,

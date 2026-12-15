@@ -193,7 +193,8 @@ def test_inspector_routing_global_search_and_ops_redesign(qt_app: QApplication) 
     assert visible_ops == ["ideal_low_pass_dft"]
     window._editor_op_buttons["ideal_low_pass_dft"].click()
     qt_app.processEvents()
-    assert ed.mode_stack.currentIndex() == 1
+    assert ed.canvas.isVisible() is True
+    assert ed.inspector_stack.currentIndex() == 2
     dft_ed_page = ed.get_editor_tool_page("ideal_low_pass_dft")
     assert dft_ed_page.inspector_tabs.count() == 3
     assert window._editor_op_buttons["ideal_low_pass_dft"].property("active") == "true"
