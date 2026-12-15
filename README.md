@@ -1,6 +1,6 @@
 # PixelLab | Image Processing Toolbox
 
-A modern **PySide6** desktop workstation implementing classical digital image processing algorithms from **11 authoritative C++ OpenCV source files** and **18 Digital Image Processing Labs** in clean, modular Python — organized around three permanent top-level workspaces: **Dashboard** (33 academic operations across 9 categories), **Editor Studio** (contextual three-column editor with standalone Noise synthesis and 25 classic operations), and **Plate OCR** (offline Applied AI bilingual Arabic & English ANPR).
+A modern **PySide6** desktop workstation implementing classical digital image processing algorithms from **11 authoritative C++ OpenCV source files** and **18 Digital Image Processing Labs** in clean, modular Python — organized around three permanent top-level workspaces: **Dashboard** (33 academic operations across 9 categories), **Editor Studio** (contextual three-column editor with standalone Noise synthesis and full 33-operation Dashboard feature parity), and **Plate OCR** (offline Applied AI bilingual Arabic & English ANPR).
 
 ![PixelLab Dashboard](docs/screenshots/pixellab_dashboard.png)
 
@@ -8,7 +8,7 @@ A modern **PySide6** desktop workstation implementing classical digital image pr
 
 ### 0. Unified 3-Workspace Navigation & Global Search (`Ctrl+K`)
 - **Permanent Top-Level Workspace Switcher (`ui/main_window.py`):** Always-accessible switcher across **Dashboard**, **Editor Studio**, and **Plate OCR**, isolating `core.ImageState`, `editor.EditorDocument`, and `anpr/` state across workspace transitions, with a clean `58 px` collapsed icon-rail mode.
-- **Contextual Left Sidebar:** Dynamically adapts to the active workspace — collapsible 9-category / 33-operation Toolbox browser in **Dashboard**, grouped Editor tools (`Canvas`, `Geometry`, `Adjustments`, `Effects`) plus the Dashboard-style 9-category **`Classic Processing`** catalog (`24` distinct visible operations across `9` categories with `Flipping` consolidated into `Geometry → Flip`) in **Editor Studio**, and offline ANPR quick actions in **Plate OCR**.
+- **Contextual Left Sidebar:** Dynamically adapts to the active workspace — collapsible 9-category / 33-operation Toolbox browser in **Dashboard**, grouped Editor tools (`Canvas`, `Geometry`, `Adjustments`, `Effects`) plus the Dashboard-identical 9-category **`Classic Processing`** catalog (all `33` academic operations across `9` categories `[3, 5, 2, 5, 8, 5, 1, 2, 2]`) in **Editor Studio**, and offline ANPR quick actions in **Plate OCR**.
 - **Global Command Palette (`Ctrl+K`):** Multi-word search across Dashboard tools, Editor Studio tools (`Noise`, `Light & Color`, `Crop`, `Rotate`, `Flip`, `Resize`, `Selection`, `History`, and `Classic Processing` ops), and **Plate OCR** (including backward-compatible `"Arabic Plate OCR"` aliases).
 
 ### 1. Academic Image Processing Toolbox (33 Modules · 9 Categories)
@@ -23,15 +23,15 @@ A modern **PySide6** desktop workstation implementing classical digital image pr
 - **Segmentation (`2`):** `log_segmentation` (`5×5` zero-sum LoG kernel, `CV_8UC1` Academic & signed `CV_32F` modes), `threshold_segmentation` (`T=128` across `0..255` + Legacy Demo `T=100` across `0..200`)
 - **Strict Academic Integrity:** Preserves original mathematical formulas, kernels, normalization divisors, and default parameters from the C++ references without adding unauthorized algorithms (such as Editor Noise) to the Toolbox.
 
-### 2. Independent Editor Studio Workspace (3-Column Layout · Noise · 25 Classic Ops)
+### 2. Independent Editor Studio Workspace (3-Column Layout · Noise · Full 33-Op Dashboard Parity)
 ![PixelLab Editor Studio](docs/screenshots/pixellab_editor_studio.png)
-- **Three-Column Architecture (`ui/pages/editor_page.py`):** Contextual left navigation (`Canvas`, `Geometry`, `Adjustments`, `Effects`, and 9-category `Classic Processing`), central interactive canvas (`ui/editor/editor_canvas.py`), and persistent collapsible 3-tab Right Inspector (`Tool`, `Adjust`, `History`) with explicit tool-to-tab routing.
-- **Isolated `EditorDocument` (`editor/`):** Completely decoupled from Toolbox `ImageState`, with explicit `Open in Editor` / `Send to Toolbox` transfers, bounded Undo/Redo (`MAX_HISTORY = 30`, `512 MB`), clickable History jump list, crop aspect presets, movable/resizable Rectangle/Ellipse selections with invert & feathering (`0..40 px`), and `PNG`/`JPEG`/`BMP` export.
-- **Dedicated Noise Tool (`editor/noise.py`):** Vectorized standalone synthesis under **`Effects → Noise`** supporting **Gaussian**, **Salt & Pepper** (pixel-level RGB-aligned impulses), **Uniform**, and **Speckle** models across `uint8`, `uint16`, `float32`, and `float64` with alpha preservation, stable preview seeds (never accumulating across drags), `New Random Sample`, exact preview-to-apply identity, and `QThreadPool` async execution (`>= 1 MP`). Note: Noise is an independent Editor feature and is never added as a 34th academic operation or a 26th PixelLab Ops adapter entry.
+- **Three-Column Architecture & Dual-Mode Workspace (`ui/pages/editor_page.py`):** Contextual left navigation (`Canvas`, `Geometry`, `Adjustments`, `Effects`, and all 9 Dashboard `Classic Processing` categories), central interactive canvas (`ui/editor/editor_canvas.py`), and persistent collapsible 3-tab Right Inspector (`Tool`, `Adjust`, `History`) alongside an embedded Classic Processing mode hosting the authentic Dashboard `BaseToolPage` subclasses (via `ui/pages/tool_factory.py`) bound strictly to Editor's isolated `_op_image_state`.
+- **Isolated `EditorDocument` (`editor/`):** Completely decoupled from Toolbox `ImageState`, with explicit `Open in Editor` / `Send to Toolbox` transfers, bounded Undo/Redo (`MAX_HISTORY = 30`, `512 MB`), clickable History jump list (with 1-click `History` toolbar shortcut), crop aspect presets, movable/resizable Rectangle/Ellipse selections with invert & feathering (`0..40 px`), BGRA alpha preservation, and `PNG`/`JPEG`/`BMP` export.
+- **Dedicated Noise Tool (`editor/noise.py`):** Vectorized standalone synthesis under **`Effects → Noise`** supporting **Gaussian**, **Salt & Pepper** (pixel-level RGB-aligned impulses), **Uniform**, and **Speckle** models across `uint8`, `uint16`, `float32`, and `float64` with alpha preservation, stable preview seeds (never accumulating across drags), `New Random Sample`, exact preview-to-apply identity, and `QThreadPool` async execution (`>= 1 MP`). Note: Noise is an independent Editor feature and is never added as a 34th academic operation.
 
 ![Editor Studio Noise Tool](docs/screenshots/pixellab_editor_noise.png)
 
-- **Left-Sidebar Classic Processing Navigation (`24` Distinct Operations across `9` Categories · `25` Total Adapter IDs):** Dashboard-identical expandable category groups directly inside the Editor left sidebar (`Image Basics` [3], `Geometric Transformations` [4], `Histogram Processing` [2], `Intensity Transformations` [5], `Smoothing Filters` [4], `Edge Detection` [5], `Frequency Domain` [1], plus collapsed `0`-op states for `Morphological Operations` and `Segmentation`; `flipping` is consolidated cleanly into canonical `Geometry → Flip` with Horizontal, Vertical, and Both Axes 180° while `execute_editor_operation("flipping")` stays preserved). Unified sidebar search filters all Editor tools and categories while preserving pre-search expansion state, and selecting any Classic operation configures it inside the Right Inspector `Tool` tab with compatibility badges (`RGB + Grayscale` / `Grayscale`, `Selection OK` / `Full Image Only`), collapsible monospace Formula & Kernel details, Processing Scope selector, optional Auto Preview, and direct reuse of `editor/operation_adapter.py`.
+- **Full 33-Operation Dashboard Feature Parity in Editor Studio (`9` Categories · `[3, 5, 2, 5, 8, 5, 1, 2, 2]`):** Every Dashboard operation — including `Gaussian`, `Median` (Manual/OpenCV/Color), `Min`, `Max`, `Dilation` & `Erosion` (with Binary Input stage + SE preview), `LoG Segmentation`, `Threshold Segmentation`, `Scaling` (Academic 2×, Custom X/Y, and Lab 04 ROI Zoom), `Histogram` charts, and `DFT` spectrum — runs inside Editor Studio with identical **Parameters**, **Academic**, and **Diagnostics** Inspector tabs, **Side by Side / Original / Processed** comparison, and an **Editor Processing Commit Bar** (`Full Image` / `Selected Region` scope, `Cancel`, and `Apply to Document` committing one History entry). Quick one-click `Geometry → Flip` (Horizontal, Vertical, Both Axes 180°) remains alongside academic `Flipping` in Classic Processing.
 
 ![Editor Studio PixelLab Ops](docs/screenshots/pixellab_editor_ops.png)
 
@@ -54,12 +54,12 @@ ImageProcessingToolbox/
 │   ├── branding/                 # Official logo PNG, square P icon PNG, and 7-size ICO
 │   └── models/anpr/              # Verified offline ONNX weights + SHA-256 manifest + notices
 ├── core/                         # Input validation, Unicode-safe I/O, capability matrix, ImageState
-├── editor/                       # Isolated EditorDocument, Selection masks, BasicEdits, Noise, 25-op adapter
+├── editor/                       # Isolated EditorDocument, Selection masks, BasicEdits, Noise, 33-op adapter
 ├── operations/                   # 33 standalone image processing modules across 9 packages
 ├── packaging/                    # Icon generator, build, install, uninstall PowerShell scripts
-├── ui/                           # PySide6 theme, widgets, Dashboard, 33 tool pages, Editor, ANPR
+├── ui/                           # PySide6 theme, widgets, shared tool_factory, Dashboard, 33 tool pages, Editor, ANPR
 ├── docs/                         # Concepts guide, code discussion index, Q&A, Visual QA screenshots
-└── tests/                        # 25 pytest suites (unit, integration, Noise, UI/UX, navigation, GUI, real-ONNX)
+└── tests/                        # 26 pytest suites (unit, integration, 33-op parity, Noise, UI/UX, navigation, GUI, real-ONNX)
 ```
 
 ## Installation & Launch
@@ -77,7 +77,7 @@ ImageProcessingToolbox/
    python main.py
    ```
 
-4. Run the full test suite (`267` tests across unit, Editor, Noise, UI/UX audit, navigation, GUI, real-ONNX bilingual ANPR, and audit regressions):
+4. Run the full test suite (`310` tests across unit, Editor, 33-op Dashboard/Editor parity, Noise, UI/UX audit, navigation, GUI, real-ONNX bilingual ANPR, and audit regressions):
 
    ```powershell
    python -m pytest -v

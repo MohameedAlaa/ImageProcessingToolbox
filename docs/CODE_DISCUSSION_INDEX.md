@@ -73,9 +73,10 @@
 | Editor Selection & Masks | `PX:EDITOR:SELECTION` | `editor/selection.py` | `SelectionState`, `build_selection_mask()`, `composite_with_mask()` |
 | Editor Basic Edits | `PX:EDITOR:BASIC_EDITS` | `editor/basic_edits.py` | `AdjustmentParams` (9 controls), `apply_adjustments()`, `crop_image()`, `rotate_free()` |
 | Editor Noise Engine | `PX:EDITOR:NOISE` | `editor/noise.py` | `NoiseParams`, `apply_noise()`, `generate_random_seed()`, `validate_noise_params()` (Gaussian, S&P, Uniform, Speckle) |
-| Editor 25-Operation Adapter | `PX:EDITOR:OPERATION_ADAPTER` | `editor/operation_adapter.py` | `EDITOR_OPERATIONS`, `EDITOR_DASHBOARD_CATEGORIES`, `list_operations_by_dashboard_category()`, `execute_editor_operation()`, `search_editor_operations()` |
+| Shared 33-Tool Page Factory | `PX:GUI:TOOL_FACTORY` | `ui/pages/tool_factory.py` | `TOOL_PAGE_CLASSES`, `create_tool_page()` (zero-duplication Dashboard & Editor 33-op parity) |
+| Editor 33-Operation Adapter | `PX:EDITOR:OPERATION_ADAPTER` | `editor/operation_adapter.py` | `EDITOR_OPERATIONS`, `EDITOR_DASHBOARD_CATEGORIES`, `list_operations_by_dashboard_category()`, `execute_editor_operation()`, `search_editor_operations()` |
 | Editor Interactive Canvas | `PX:GUI:EDITOR:CANVAS` | `ui/editor/editor_canvas.py` | `EditorCanvas` (empty CTA, zoom/pan, aspect crop, selection, cursors, Before/After) |
-| Editor Studio Workspace | `PX:GUI:EDITOR_STUDIO` | `ui/pages/editor_page.py` | `EditorStudioPage`, `EditorExportDialog`, `_EditorOpTask`, `_EditorNoiseTask` (3-column workspace, Noise & Ops) |
+| Editor Studio Workspace | `PX:GUI:EDITOR_STUDIO` | `ui/pages/editor_page.py` | `EditorStudioPage`, `EditorExportDialog`, `_op_image_state`, `mode_stack`, `apply_classic_operation()` (dual-mode Canvas + 33-op Dashboard parity) |
 | ANPR Domain Exceptions & Models | `PX:ANPR:EXCEPTIONS`, `PX:ANPR:MODELS` | `anpr/exceptions.py`, `anpr/models.py` | `BoundingBox`, `PlateRecognitionResult`, `PipelineResult` |
 | ANPR Model Manager | `PX:ANPR:MODEL_MANAGER` | `anpr/model_manager.py` | `ModelManager`, `VERIFIED_MODELS`, `verify_model_integrity()` |
 | ANPR Input & Plate Detection | `PX:ANPR:INPUT`, `PX:ANPR:DETECTOR` | `anpr/input_validator.py`, `anpr/detector.py` | `load_and_validate_image()`, `YoloV9OnnxPlateDetector` |
@@ -91,7 +92,8 @@
 | DFT Color Preservation Suite | — | `tests/test_ideal_low_pass_color.py` | YCrCb DFT color, BGRA alpha & cache tests |
 | Image Viewer Scaling Suite | — | `tests/test_image_viewer_scaling.py` | `100%` native fit & HiDPI zoom readout tests |
 | Auto Run & Lazy Cache Suite | `PX:TEST:AUTO_RUN` | `tests/test_auto_run.py` | First-entry Auto Run, debouncing & cache reuse tests |
-| Editor Studio Test Suite | `PX:TEST:EDITOR_STUDIO` | `tests/test_editor_studio.py` | State isolation, 25-op equivalence, selection, undo/redo, export |
+| Editor Studio Test Suite | `PX:TEST:EDITOR_STUDIO` | `tests/test_editor_studio.py` | State isolation, 33-op equivalence, selection, undo/redo, export |
+| Editor/Dashboard 33-Op Parity | `PX:TEST:EDITOR_PARITY` | `tests/test_editor_dashboard_parity.py` | All 33 ops pixel/dtype/Academic/Diagnostics/Undo/Redo/alpha/selection parity |
 | 33-Tool RGB/Gray Matrix | `PX:TEST:RGB_GRAYSCALE_MATRIX` | `tests/test_rgb_grayscale_matrix.py` | All 33 ops capability & mode tests |
 | Frequency Domain Test Suite | `PX:TEST:FREQUENCY_DOMAIN` | `tests/test_frequency_domain.py` | DFT & mask unit tests |
 | Gaussian Filter Test Suite | `PX:TEST:GAUSSIAN_FILTER` | `tests/test_gaussian_filter.py` | Lab 12 `3×3 / 16` weights & impulse verification |
