@@ -104,8 +104,8 @@ def test_editor_ops_9_category_accordion_state_and_isolation(qt_app: QApplicatio
     assert tuple(g.key for g in EDITOR_DASHBOARD_CATEGORIES) == tuple(c.key for c in CATEGORIES)
     assert tuple(g.title for g in EDITOR_DASHBOARD_CATEGORIES) == tuple(c.title for c in CATEGORIES)
     assert tuple(g.icon for g in EDITOR_DASHBOARD_CATEGORIES) == tuple(c.icon for c in CATEGORIES)
-    assert [len(g.tool_ids) for g in EDITOR_DASHBOARD_CATEGORIES] == [3, 5, 2, 5, 8, 5, 1, 2, 2]
-    assert sum(len(g.tool_ids) for g in EDITOR_DASHBOARD_CATEGORIES) == len(EDITOR_OPERATIONS) == 33
+    assert [len(g.tool_ids) for g in EDITOR_DASHBOARD_CATEGORIES] == [4, 5, 3, 5, 8, 6, 1, 5, 5]
+    assert sum(len(g.tool_ids) for g in EDITOR_DASHBOARD_CATEGORIES) == len(EDITOR_OPERATIONS) == 42
 
     ed = window.editor_page
     tb_src = np.full((60, 80, 3), 85, dtype=np.uint8)
@@ -118,8 +118,8 @@ def test_editor_ops_9_category_accordion_state_and_isolation(qt_app: QApplicatio
 
     # Exact LEFT sidebar 9 categories matching Dashboard order; all 33 Classic ops
     visible_grouped = list_operations_by_dashboard_category(include_consolidated=False)
-    assert [len(ops) for _, ops in visible_grouped] == [3, 5, 2, 5, 8, 5, 1, 2, 2]
-    assert len(window._editor_op_buttons) == 33
+    assert [len(ops) for _, ops in visible_grouped] == [4, 5, 3, 5, 8, 6, 1, 5, 5]
+    assert len(window._editor_op_buttons) == 42
     assert "ops" not in window._editor_nav_buttons
     assert not hasattr(ed, "ops_view_stack")
     assert ed.inspector_tabs.count() == 3
@@ -160,7 +160,7 @@ def test_editor_ops_9_category_accordion_state_and_isolation(qt_app: QApplicatio
     window.sidebar_search_input.clear()
     qt_app.processEvents()
     assert not window.is_editor_category_expanded("basics")
-    assert sum(1 for b in window._editor_op_buttons.values() if not b.isHidden()) == 33 - 3
+    assert sum(1 for b in window._editor_op_buttons.values() if not b.isHidden()) == 42 - 4
 
     # Re-expand Basics, select Negative, Cancel preview -> Apply -> Undo -> Redo
     window.toggle_editor_category("basics")

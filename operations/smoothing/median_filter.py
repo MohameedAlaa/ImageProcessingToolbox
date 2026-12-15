@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from core.validation import ensure_grayscale, validate_image
+from operations.smoothing.border_handling import BORDER_IGNORE
 from operations.smoothing.order_statistics import (
     apply_order_statistic,
     sorted_window,
@@ -54,6 +55,7 @@ def apply(
     ksize: int = DEFAULT_KSIZE,
     preserve_color: bool = False,
     mode: str = DEFAULT_MODE,
+    border_mode: str = BORDER_IGNORE,
 ) -> np.ndarray:
     """Apply non-linear Median filter to suppress impulse (salt-and-pepper) noise.
 
@@ -64,6 +66,7 @@ def apply(
             When ``True`` (Extended Color Mode), filters BGR channels independently and keeps alpha.
         mode: ``"academic_manual"`` (default, Lab 15 border-preserving ``sorted_window`` center) or
             ``"opencv"`` (``cv2.medianBlur`` across the full image including borders).
+        border_mode: ``"ignore"`` (default), ``"reflection"``, or ``"null"`` (zero padding).
 
     Returns:
         Median-filtered image preserving edges better than linear averaging filters.
@@ -76,13 +79,14 @@ def apply(
             f"Unsupported Median mode '{mode}'. Expected '{MODE_ACADEMIC_MANUAL}' or '{MODE_OPENCV}'."
         )
 
-    # STEP 2: Academic Manual Mode preserves borders and selects sorted_window center (Lab 15).
+    # STEP 2: Academic Manual Mode applies selectable border mode (default preserve borders).
     if mode == MODE_ACADEMIC_MANUAL:
         return apply_order_statistic(
             image,
             stat="median",
             ksize=k,
             preserve_color=preserve_color,
+            border_mode=border_mode,
         )
 
     # STEP 3: OpenCV Mode (Legacy C++ medianBlur across full image).

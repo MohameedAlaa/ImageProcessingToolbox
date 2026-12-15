@@ -41,6 +41,7 @@ from editor.operation_adapter import (
 )
 from ui.pages.base_tool_page import BaseToolPage
 from ui.pages.basics_pages import (
+    ConnectivityAnalysisPage,
     GrayscaleConversionPage,
     ImageInfoPage,
     MinMaxIntensityPage,
@@ -50,6 +51,7 @@ from ui.pages.edge_pages import (
     CombinedEdgesPage,
     DiagonalEdgePage,
     LaplacianPage,
+    SobelGradientPipelinePage,
     SobelHorizontalPage,
     SobelVerticalPage,
 )
@@ -63,6 +65,7 @@ from ui.pages.geometry_pages import (
     TranslationPage,
 )
 from ui.pages.histogram_pages import (
+    ContrastStretchingPage,
     HistogramCalculationPage,
     HistogramEqualizationPage,
 )
@@ -73,9 +76,21 @@ from ui.pages.intensity_pages import (
     NegativePage,
     PowerGammaPage,
 )
-from ui.pages.morphology_pages import DilationPage, ErosionPage
+from ui.pages.morphology_pages import (
+    ClosingPage,
+    DilationPage,
+    ErosionPage,
+    MorphologicalGradientPage,
+    OpeningPage,
+)
 from ui.pages.plate_recognition_page import PlateRecognitionPage
-from ui.pages.segmentation_pages import LoGSegmentationPage, ThresholdSegmentationPage
+from ui.pages.segmentation_pages import (
+    HuffmanCompressionPage,
+    IterativeThresholdingPage,
+    LoGSegmentationPage,
+    RegionGrowingPage,
+    ThresholdSegmentationPage,
+)
 from ui.pages.smoothing_pages import (
     CircularFilterPage,
     ConeFilterPage,
@@ -144,6 +159,7 @@ _TOOL_KEYWORDS: dict[str, str] = {
     "image_info": "metadata width height channels bgr rgb pixel coordinate origin depth",
     "grayscale_conversion": "luminance gray monochrome bgr2gray save gray_image.jpg",
     "min_max_intensity": "min max range darkest brightest dynamic range",
+    "connectivity_analysis": "connectivity adjacency 4 8 m-path distance euclidean city block chessboard ccl labeling w4 w5",
     "translation": "shift move offset tx ty warpAffine matrix",
     "rotation": "rotate angle degree trig center manual matrix",
     "flipping": "mirror flip vertical horizontal both axes",
@@ -151,6 +167,7 @@ _TOOL_KEYWORDS: dict[str, str] = {
     "skewing": "shear affine 3-point solver linear matrix",
     "histogram_calculation": "bins frequencies distribution count 0-255 chart",
     "histogram_equalization": "contrast stretch cdf equalizeHist clahe adaptive luminance ycrcb clip limit tile grid compare",
+    "contrast_stretching": "contrast stretching piecewise linear r1 r2 s1 s2 slopes transfer function histogram w6",
     "negative": "invert reverse 255-r",
     "logarithmic": "log dynamic range compress dark expand",
     "power_gamma": "gamma exponent power law curve 1.5",
@@ -169,11 +186,18 @@ _TOOL_KEYWORDS: dict[str, str] = {
     "sobel_vertical": "gx vertical gradient derivative cv_32f edges",
     "diagonal_edge": "gd diagonal gradient derivative cv_32f edges",
     "combined_edges": "gx gy gd gradient magnitude combined all directions",
-    "ideal_low_pass_dft": "dft frequency domain ideal circular low pass filter spectrum quadrant shift idft d0 cutoff ycrcb luminance color",
-    "dilation": "morphology dilate structuring element 9x9 binary threshold expand gap",
-    "erosion": "morphology erode structuring element 9x9 binary threshold shrink speck",
+    "sobel_gradient_pipeline": "sobel gradient pipeline gx gy magnitude sqrt normalized threshold binary w9 edges",
+    "ideal_low_pass_dft": "dft frequency domain ideal circular low pass filter spectrum quadrant shift idft d0 cutoff ycrcb luminance color padded",
+    "dilation": "morphology dilate structuring element 9x9 binary threshold expand gap anchor fit hit miss",
+    "erosion": "morphology erode structuring element 9x9 binary threshold shrink speck anchor fit hit miss",
+    "opening": "morphology opening erode dilate noise removal structuring element anchor w11",
+    "closing": "morphology closing dilate erode fill holes structuring element anchor w11",
+    "morphological_gradient": "morphology gradient boundary edges dilation minus erosion structuring element anchor w11",
     "log_segmentation": "segmentation log laplacian gaussian 5x5 kernel edge response norm_minmax",
     "threshold_segmentation": "segmentation threshold binary mask strict greater 128 100 foreground background",
+    "iterative_thresholding": "segmentation iterative global thresholding convergence group means g1 g2 w12",
+    "region_growing": "segmentation region growing seed tolerance 4-way connectivity mask w12",
+    "huffman_compression": "compression huffman lossless bitstream codebook lavg cr rmse psnr quantization w12",
 }
 
 
@@ -422,7 +446,7 @@ class MainWindow(QMainWindow):
         self._category_headers["workspaces"] = ws_hdr
 
         ws_specs = (
-            ("dashboard", "dashboard", "  Dashboard", "Dashboard — 33 Academic Operations & 9 Categories"),
+            ("dashboard", "dashboard", "  Dashboard", "Dashboard — 42 Academic Operations & 9 Categories"),
             ("editor_studio", "editor", "  Editor Studio", "Editor Studio — Interactive Canvas, Geometry, Noise & Classic Processing"),
             ("plate_recognition", "plate_ocr", "  Plate OCR", "Plate OCR — Bilingual Arabic & English Vehicle License Plate Recognition"),
         )
@@ -904,26 +928,28 @@ class MainWindow(QMainWindow):
             raise
 
         tool_instances: list[BaseToolPage] = [
-            # Basics
+            # Basics (4)
             ImageInfoPage(self.image_state),
             GrayscaleConversionPage(self.image_state),
             MinMaxIntensityPage(self.image_state),
-            # Geometry
+            ConnectivityAnalysisPage(self.image_state),
+            # Geometry (5)
             TranslationPage(self.image_state),
             RotationPage(self.image_state),
             FlippingPage(self.image_state),
             ScalingPage(self.image_state),
             SkewingPage(self.image_state),
-            # Histogram
+            # Histogram (3)
             HistogramCalculationPage(self.image_state),
             HistogramEqualizationPage(self.image_state),
-            # Intensity
+            ContrastStretchingPage(self.image_state),
+            # Intensity (5)
             NegativePage(self.image_state),
             LogarithmicPage(self.image_state),
             PowerGammaPage(self.image_state),
             BitPlaneSlicingPage(self.image_state),
             GrayLevelSlicingPage(self.image_state),
-            # Smoothing
+            # Smoothing (8)
             TraditionalFilterPage(self.image_state),
             PyramidalFilterPage(self.image_state),
             CircularFilterPage(self.image_state),
@@ -932,20 +958,27 @@ class MainWindow(QMainWindow):
             GaussianFilterPage(self.image_state),
             MinFilterPage(self.image_state),
             MaxFilterPage(self.image_state),
-            # Edges
+            # Edges (6)
             LaplacianPage(self.image_state),
             SobelHorizontalPage(self.image_state),
             SobelVerticalPage(self.image_state),
             DiagonalEdgePage(self.image_state),
             CombinedEdgesPage(self.image_state),
-            # Frequency Domain
+            SobelGradientPipelinePage(self.image_state),
+            # Frequency Domain (1)
             IdealLowPassDFTPage(self.image_state),
-            # Morphological Operations
+            # Morphological Operations (5)
             DilationPage(self.image_state),
             ErosionPage(self.image_state),
-            # Segmentation
+            OpeningPage(self.image_state),
+            ClosingPage(self.image_state),
+            MorphologicalGradientPage(self.image_state),
+            # Segmentation & Compression (5)
             LoGSegmentationPage(self.image_state),
             ThresholdSegmentationPage(self.image_state),
+            IterativeThresholdingPage(self.image_state),
+            RegionGrowingPage(self.image_state),
+            HuffmanCompressionPage(self.image_state),
         ]
 
         for page in tool_instances:
@@ -962,15 +995,15 @@ class MainWindow(QMainWindow):
                 tool_id="dashboard",
                 title="Dashboard Overview",
                 category="Dashboard",
-                subtitle="Academic Image Processing Toolbox — 33 operations across 9 categories",
-                keywords="dashboard home overview academic toolbox 33",
+                subtitle="Academic Image Processing Toolbox — 42 operations across 9 categories",
+                keywords="dashboard home overview academic toolbox 42",
             ),
             ToolSearchEntry(
                 tool_id="editor_studio",
                 title="Editor Studio",
                 category="Editor Studio",
-                subtitle="Independent interactive editor with Geometry, Adjustments, Noise, and all 33 Classic Processing ops",
-                keywords="editor studio interactive crop rotate flip resize selection adjustments noise undo redo classic processing 33",
+                subtitle="Independent interactive editor with Geometry, Adjustments, Noise, and all 42 Classic Processing ops",
+                keywords="editor studio interactive crop rotate flip resize selection adjustments noise undo redo classic processing 42",
             ),
             *[
                 ToolSearchEntry(
@@ -1066,7 +1099,7 @@ class MainWindow(QMainWindow):
         title = QLabel("PixelLab Studio")
         title.setObjectName("PageTitle")
         sub = QLabel(
-            "33 Academic Modules across 9 Categories\n"
+            "42 Academic Modules across 9 Categories\n"
             "Non-Destructive Editor Studio · Offline Bilingual Plate OCR"
         )
         sub.setObjectName("MutedText")

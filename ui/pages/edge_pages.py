@@ -5,17 +5,30 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-from PySide6.QtWidgets import QComboBox, QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QSlider,
+    QSpinBox,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from core.image_state import ImageState
 from operations.edges import (
     combined_edges,
     diagonal_edge,
     laplacian,
+    sobel_gradient_pipeline,
     sobel_horizontal,
     sobel_vertical,
 )
 from ui.pages.base_tool_page import BaseToolPage
+from ui.widgets.image_viewer import ImageViewer
 from ui.widgets.kernel_view import KernelMatrixView
 
 
@@ -239,3 +252,166 @@ class CombinedEdgesPage(BaseToolPage):
     def execute_operation(self, image: np.ndarray) -> np.ndarray:
         """Invoke PX:EDGES:COMBINED to merge |Gy| + |Gx| + |GD| with equal weights."""
         return combined_edges.apply(image)
+
+
+# ============================================================
+# PIXELLAB GUI TOOL: COMPLETE 6-STAGE SOBEL GRADIENT PIPELINE (W9)
+# SEARCH TAG: PX:GUI:EDGES:SOBEL_GRADIENT_PIPELINE
+# CONNECTED OPERATION: PX:EDGES:SOBEL_GRADIENT_PIPELINE
+# PURPOSE: Expose Original, Gx, Gy, sqrt(Gx^2+Gy^2), Normalized, and Thresholded Binary.
+# ============================================================
+class SobelGradientPipelinePage(BaseToolPage):
+    """Complete Lecture W9 6-stage Sobel Edge Detection Pipeline."""
+
+    def __init__(self, image_state: ImageState, parent: QWidget | None = None) -> None:
+        self._last_details: dict[str, object] | None = None
+        super().__init__(
+            tool_id="sobel_gradient_pipeline",
+            title="Sobel Gradient Pipeline (6-Stage)",
+            subtitle="Inspect signed CV_32F Gx, Gy, Euclidean magnitude sqrt(Gx² + Gy²), normalized, and binary thresholded edges.",
+            source_file="Lecture W9 (pp. 1–3)",
+            image_state=image_state,
+            academic_info={
+                "overview": (
+                    "Executes the complete 6-stage Lecture W9 Sobel edge pipeline while preserving "
+                    "signed float32 derivative values before any display normalization."
+                ),
+                "concept": (
+                    "1. Original input -> 2. Gx (Vertical Sobel, CV_32F) -> 3. Gy (Horizontal Sobel, CV_32F) -> "
+                    "4. Gradient magnitude M = sqrt(Gx² + Gy²) -> 5. Min-max normalized [0, 255] -> 6. Binary thresholded."
+                ),
+                "formula": (
+                    "Gx = filter2D(I, CV_32F, [[-1,0,1],[-2,0,2],[-1,0,1]])\n"
+                    "Gy = filter2D(I, CV_32F, [[-1,-2,-1],[0,0,0],[1,2,1]])\n"
+                    "M  = sqrt(Gx² + Gy²)\n"
+                    "Norm = (M - M_min) / (M_max - M_min) × 255\n"
+                    "Binary = 255 if Norm >= T else 0"
+                ),
+                "parameters": f"Threshold = {sobel_gradient_pipeline.DEFAULT_THRESHOLD}, Stage = Thresholded Binary",
+                "output": "All 6 genuine intermediate stages available simultaneously in the stage tabs.",
+            },
+            has_parameters=True,
+            default_save_name="sobel_gradient_pipeline.png",
+            processed_title="Sobel Pipeline Output",
+            parent=parent,
+        )
+        self.clear_no_params_notice()
+
+        ctrl_card = QFrame()
+        ctrl_card.setObjectName("MatrixCell")
+        ctrl_lay = QVBoxLayout(ctrl_card)
+        ctrl_lay.setContentsMargins(10, 8, 10, 8)
+        ctrl_lay.setSpacing(6)
+
+        stage_row = QHBoxLayout()
+        stage_row.addWidget(QLabel("Primary Output:"))
+        self.stage_combo = QComboBox()
+        self.stage_combo.addItem("6. Thresholded Binary", "thresholded")
+        self.stage_combo.addItem("5. Normalized Magnitude", "normalized")
+        self.stage_combo.addItem("2. Gx (Vertical Sobel)", "gx")
+        self.stage_combo.addItem("3. Gy (Horizontal Sobel)", "gy")
+        stage_row.addWidget(self.stage_combo, stretch=1)
+        ctrl_lay.addLayout(stage_row)
+
+        t_row = QHBoxLayout()
+        t_row.addWidget(QLabel("Binary Threshold (T):"))
+        t_row.addStretch(1)
+        self.threshold_spin = QSpinBox()
+        self.threshold_spin.setRange(0, 255)
+        self.threshold_spin.setValue(sobel_gradient_pipeline.DEFAULT_THRESHOLD)
+        t_row.addWidget(self.threshold_spin)
+        ctrl_lay.addLayout(t_row)
+
+        self.threshold_slider = QSlider(Qt.Orientation.Horizontal)
+        self.threshold_slider.setRange(0, 255)
+        self.threshold_slider.setValue(sobel_gradient_pipeline.DEFAULT_THRESHOLD)
+        ctrl_lay.addWidget(self.threshold_slider)
+
+        self.controls_layout.addWidget(ctrl_card)
+
+        self._stats_label = QLabel("Run operation to inspect signed CV_32F Gx/Gy ranges and all 6 stages.")
+        self._stats_label.setObjectName("MonoValue")
+        self._stats_label.setWordWrap(True)
+        self.controls_layout.addWidget(self._stats_label)
+        self.controls_layout.addStretch(1)
+
+        self.stage_tabs = QTabWidget()
+        self.stage_tabs.setObjectName("InspectorTabs")
+        self.stage_tabs.setMinimumHeight(190)
+
+        gx_gy_tab = QWidget()
+        gx_gy_lay = QHBoxLayout(gx_gy_tab)
+        gx_gy_lay.setContentsMargins(0, 8, 0, 0)
+        self.gx_viewer = ImageViewer("2. Gx (|Vertical Sobel|)", "Gx response", show_zoom_pill=False, compact_header=True)
+        self.gy_viewer = ImageViewer("3. Gy (|Horizontal Sobel|)", "Gy response", show_zoom_pill=False, compact_header=True)
+        gx_gy_lay.addWidget(self.gx_viewer, stretch=1)
+        gx_gy_lay.addWidget(self.gy_viewer, stretch=1)
+        self.stage_tabs.addTab(gx_gy_tab, "Gx & Gy Derivatives")
+
+        mag_bin_tab = QWidget()
+        mag_bin_lay = QHBoxLayout(mag_bin_tab)
+        mag_bin_lay.setContentsMargins(0, 8, 0, 0)
+        self.norm_viewer = ImageViewer("4–5. Normalized sqrt(Gx²+Gy²)", "Normalized magnitude", show_zoom_pill=False, compact_header=True)
+        self.bin_viewer = ImageViewer("6. Thresholded Binary", "Binary edges", show_zoom_pill=False, compact_header=True)
+        mag_bin_lay.addWidget(self.norm_viewer, stretch=1)
+        mag_bin_lay.addWidget(self.bin_viewer, stretch=1)
+        self.stage_tabs.addTab(mag_bin_tab, "Magnitude & Thresholded")
+
+        self.visual_layout.addWidget(self.stage_tabs, stretch=2)
+
+        self.stage_combo.currentIndexChanged.connect(lambda _i: self.schedule_auto_run(10))
+        self.threshold_spin.valueChanged.connect(self._on_spin_changed)
+        self.threshold_slider.valueChanged.connect(self._on_slider_changed)
+
+    def _on_spin_changed(self, val: int) -> None:
+        self.threshold_slider.blockSignals(True)
+        self.threshold_slider.setValue(val)
+        self.threshold_slider.blockSignals(False)
+        self.schedule_auto_run()
+
+    def _on_slider_changed(self, val: int) -> None:
+        self.threshold_spin.blockSignals(True)
+        self.threshold_spin.setValue(val)
+        self.threshold_spin.blockSignals(False)
+        self.schedule_auto_run()
+
+    def get_parameters_signature(self) -> tuple[object, ...]:
+        return (self.threshold_spin.value(), self.stage_combo.currentData())
+
+    def reset_parameters(self) -> None:
+        self.stage_combo.setCurrentIndex(0)
+        self.threshold_spin.setValue(sobel_gradient_pipeline.DEFAULT_THRESHOLD)
+        self.schedule_auto_run(10)
+
+    def on_image_changed(self, image: np.ndarray | None) -> None:
+        self._last_details = None
+        for v in (self.gx_viewer, self.gy_viewer, self.norm_viewer, self.bin_viewer):
+            v.clear()
+
+    def get_diagnostics(self) -> dict[str, str]:
+        if not self._last_details:
+            return {}
+        d = self._last_details
+        return {
+            "Gx Range (CV_32F)": f"[{d['gx_min']:.1f}, {d['gx_max']:.1f}]",
+            "Gy Range (CV_32F)": f"[{d['gy_min']:.1f}, {d['gy_max']:.1f}]",
+            "Max Magnitude": f"{d['magnitude_max']:.1f}",
+            "Edge Pixels": f"{d['edge_pixels']:,} / {d['total_pixels']:,}",
+        }
+
+    def execute_operation(self, image: np.ndarray) -> np.ndarray:
+        det = sobel_gradient_pipeline.apply_detailed(
+            image,
+            threshold=self.threshold_spin.value(),
+            output_stage=str(self.stage_combo.currentData()),
+        )
+        self._last_details = det
+        self.gx_viewer.set_image(det["gx_display"])
+        self.gy_viewer.set_image(det["gy_display"])
+        self.norm_viewer.set_image(det["normalized_output"])
+        self.bin_viewer.set_image(det["thresholded_output"])
+        self._stats_label.setText(
+            f"Gx: [{det['gx_min']:.1f}, {det['gx_max']:.1f}] · Gy: [{det['gy_min']:.1f}, {det['gy_max']:.1f}]\n"
+            f"Max |G|: {det['magnitude_max']:.1f} · Edge Pixels (T={det['threshold']}): {det['edge_pixels']:,}"
+        )
+        return det["output_image"]

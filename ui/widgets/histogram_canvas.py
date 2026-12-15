@@ -74,6 +74,42 @@ class HistogramCanvas(QFrame):
 
         self._canvas.draw_idle()
 
+    def plot_contrast_stretching(
+        self,
+        original_hist: np.ndarray,
+        stretched_hist: np.ndarray,
+        r_values: np.ndarray,
+        s_float: np.ndarray,
+        levels: int,
+    ) -> None:
+        """Plot input histogram, piecewise transfer function s(r), and output histogram."""
+        self._figure.clear()
+        bins = np.arange(256)
+
+        ax1 = self._figure.add_subplot(1, 3, 1)
+        ax1.bar(bins, original_hist, width=1.0, color=PALETTE["accent_primary"], alpha=0.90)
+        self._style_axis(ax1, "Input Histogram")
+
+        ax2 = self._figure.add_subplot(1, 3, 2)
+        ax2.set_facecolor(PALETTE["bg_well"])
+        ax2.plot(r_values, s_float, color="#F59E0B", linewidth=2.0, label="s(r)")
+        ax2.plot([0, levels - 1], [0, levels - 1], color=PALETTE["text_muted"], linestyle=":", linewidth=1.0)
+        ax2.set_title(f"Transfer s(r) (L={levels})", color=PALETTE["text_primary"], fontsize=10, fontweight="bold", pad=8)
+        ax2.set_xlabel("Input r", color=PALETTE["text_secondary"], fontsize=8.5)
+        ax2.set_ylabel("Output s", color=PALETTE["text_secondary"], fontsize=8.5)
+        ax2.set_xlim(0, max(1, levels - 1))
+        ax2.set_ylim(0, max(1, levels - 1))
+        ax2.tick_params(colors=PALETTE["text_secondary"], labelsize=8)
+        ax2.grid(True, color=PALETTE["border_subtle"], linestyle="--", linewidth=0.6, alpha=0.7)
+        for spine in ax2.spines.values():
+            spine.set_color(PALETTE["border_subtle"])
+
+        ax3 = self._figure.add_subplot(1, 3, 3)
+        ax3.bar(bins, stretched_hist, width=1.0, color=PALETTE["accent_secondary"], alpha=0.90)
+        self._style_axis(ax3, f"Stretched (L={levels})")
+
+        self._canvas.draw_idle()
+
     def clear_plot(self, message: str = "Run operation to visualize histogram") -> None:
         """Clear the chart and display an empty state message."""
         self._figure.clear()

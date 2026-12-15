@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QGridLayout,
@@ -213,14 +214,39 @@ class BitPlaneSlicingPage(BaseToolPage):
         self.mask_combo.setCurrentIndex(default_idx)
         self.mask_combo.currentIndexChanged.connect(self._on_mask_changed)
         self.controls_layout.addWidget(self.mask_combo)
+
+        self.reconstruct_check = QCheckBox("Bit-Plane Reconstruction Mode (Combine Selected Bits)")
+        self.reconstruct_check.setChecked(False)
+        self.reconstruct_check.toggled.connect(self._on_mask_changed)
+        self.controls_layout.addWidget(self.reconstruct_check)
+
+        planes_grid = QGridLayout()
+        self.plane_checks: dict[int, QCheckBox] = {}
+        for bit in range(8):
+            cb = QCheckBox(f"Bit {bit}")
+            cb.setChecked(bit >= 4)
+            cb.toggled.connect(self._on_mask_changed)
+            planes_grid.addWidget(cb, bit // 4, bit % 4)
+            self.plane_checks[bit] = cb
+        self.controls_layout.addLayout(planes_grid)
         self.controls_layout.addStretch(1)
 
+    def _selected_planes(self) -> list[int]:
+        return [b for b, cb in self.plane_checks.items() if cb.isChecked()]
+
     def get_parameters_signature(self) -> tuple[object, ...]:
-        return (int(self.mask_combo.currentData()),)
+        return (
+            int(self.mask_combo.currentData()),
+            self.reconstruct_check.isChecked(),
+            tuple(self._selected_planes()),
+        )
 
     def _update_param_text(self) -> None:
-        mask_val = int(self.mask_combo.currentData())
-        self.academic_panel.set_parameters(f"Mask = {mask_val}")
+        if self.reconstruct_check.isChecked():
+            self.academic_panel.set_parameters(f"Reconstruct Bits = {self._selected_planes()}")
+        else:
+            mask_val = int(self.mask_combo.currentData())
+            self.academic_panel.set_parameters(f"Mask = {mask_val}")
 
     def _on_mask_changed(self) -> None:
         self._update_param_text()
@@ -229,17 +255,27 @@ class BitPlaneSlicingPage(BaseToolPage):
     def reset_parameters(self) -> None:
         default_idx = bit_plane_slicing.VALID_MASKS.index(bit_plane_slicing.DEFAULT_MASK)
         self.mask_combo.blockSignals(True)
+        self.reconstruct_check.blockSignals(True)
         try:
             self.mask_combo.setCurrentIndex(default_idx)
+            self.reconstruct_check.setChecked(False)
+            for b, cb in self.plane_checks.items():
+                cb.blockSignals(True)
+                cb.setChecked(b >= 4)
+                cb.blockSignals(False)
         finally:
             self.mask_combo.blockSignals(False)
+            self.reconstruct_check.blockSignals(False)
         self._update_param_text()
         self.schedule_auto_run(10)
 
     def execute_operation(self, image: np.ndarray) -> np.ndarray:
-        """Read selected bit mask and invoke PX:INTENSITY:BIT_PLANE."""
-        mask_val = int(self.mask_combo.currentData())
+        """Read selected bit mask or reconstruction planes and invoke PX:INTENSITY:BIT_PLANE."""
         self._update_param_text()
+        if self.reconstruct_check.isChecked():
+            planes = self._selected_planes() or [7]
+            return bit_plane_slicing.reconstruct_planes(image, planes)
+        mask_val = int(self.mask_combo.currentData())
         return bit_plane_slicing.apply(image, mask=mask_val)
 
 

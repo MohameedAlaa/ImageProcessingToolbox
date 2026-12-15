@@ -55,8 +55,8 @@ def test_three_workspace_switcher_contextual_sidebars_and_state_isolation(
         "plate_recognition",
     )
     assert len(CATEGORIES) == 9
-    assert len(window.tool_ids) == 33
-    assert len(EDITOR_OPERATIONS) == 33
+    assert len(window.tool_ids) == 42
+    assert len(EDITOR_OPERATIONS) == 42
 
     # 2. Dashboard contextual sidebar has 9 collapsible categories & 33 tools
     assert window.active_workspace == "dashboard"
@@ -84,7 +84,7 @@ def test_three_workspace_switcher_contextual_sidebars_and_state_isolation(
     }
     assert "ops" not in window._editor_nav_buttons
     assert window.editor_page.tool_rail_buttons == window._editor_nav_buttons
-    assert len(window._editor_op_buttons) == 33
+    assert len(window._editor_op_buttons) == 42
     assert window.editor_page.op_nav_buttons == window._editor_op_buttons
     # Contextual filter finds Noise by Gaussian keyword & Classic op by DFT keyword
     window.sidebar_search_input.setText("gaussian")
@@ -177,11 +177,11 @@ def test_inspector_routing_global_search_and_ops_redesign(qt_app: QApplication) 
     # 3. Unified LEFT Sidebar Classic Processing: 9 Dashboard categories (all 33 ops with full parity)
     grouped = list_operations_by_category()
     assert len(grouped) == 9
-    assert sum(len(v) for v in grouped.values()) == 33
+    assert sum(len(v) for v in grouped.values()) == 42
     assert len(EDITOR_DASHBOARD_CATEGORIES) == 9
-    assert [len(g.tool_ids) for g in EDITOR_DASHBOARD_CATEGORIES] == [3, 5, 2, 5, 8, 5, 1, 2, 2]
+    assert [len(g.tool_ids) for g in EDITOR_DASHBOARD_CATEGORIES] == [4, 5, 3, 5, 8, 6, 1, 5, 5]
     assert tuple(window._editor_cat_headers.keys()) == tuple(c.key for c in CATEGORIES)
-    assert [len(window._editor_cat_tool_ids[c.key]) for c in CATEGORIES] == [3, 5, 2, 5, 8, 5, 1, 2, 2]
+    assert [len(window._editor_cat_tool_ids[c.key]) for c in CATEGORIES] == [4, 5, 3, 5, 8, 6, 1, 5, 5]
     assert not hasattr(ed, "ops_view_stack")
 
     assert len(search_editor_operations("sobel edge")) >= 3
@@ -202,7 +202,7 @@ def test_inspector_routing_global_search_and_ops_redesign(qt_app: QApplication) 
     window.sidebar_search_input.clear()
     qt_app.processEvents()
     visible_after_clear = [tid for tid, btn in window._editor_op_buttons.items() if not btn.isHidden()]
-    assert len(visible_after_clear) == 33
+    assert len(visible_after_clear) == 42
 
     # 4. Zero overflow across ALL 4 resolutions with Noise & embedded Classic Dashboard page
     for w, h in ((1180, 740), (1366, 768), (1600, 900), (1920, 1080)):

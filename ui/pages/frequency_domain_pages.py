@@ -193,6 +193,22 @@ class IdealLowPassDFTPage(BaseToolPage):
             "DFT Spectra (Before vs. Centered)",
         )
 
+        padded_tab = QWidget()
+        padded_lay = QHBoxLayout(padded_tab)
+        padded_lay.setContentsMargins(0, 8, 0, 0)
+        self.padded_input_viewer = ImageViewer(
+            "Optimal Zero-Padded Input",
+            "Zero-padded spatial DFT input (M×N)",
+            show_zoom_pill=False,
+            compact_header=True,
+        )
+        padded_lay.addWidget(self.padded_input_viewer, stretch=1)
+        self.spectrum_tabs.addTab(
+            padded_tab,
+            make_icon("image", PALETTE["text_secondary"], 12),
+            "Padded Input",
+        )
+
         mask_pair_tab = QWidget()
         mask_pair_layout = QHBoxLayout(mask_pair_tab)
         mask_pair_layout.setContentsMargins(0, 8, 0, 0)
@@ -449,7 +465,9 @@ class IdealLowPassDFTPage(BaseToolPage):
             f"Spectrum State: Cached (#{self._prepare_count})  ·  DFT = {ctx.padded_cols} × {ctx.padded_rows} px"
         )
 
-        # GUI STAGE 3: Render Before-Shift and Centered DFT magnitude spectra (grayscale).
+        # GUI STAGE 3: Render Padded Input, Before-Shift, and Centered DFT magnitude spectra.
+        if ctx.padded_input_u8 is not None:
+            self.padded_input_viewer.set_image(ctx.padded_input_u8)
         self.spectrum_before_viewer.set_image(ctx.spectrum_before_u8)
         self.spectrum_centered_viewer.set_image(ctx.spectrum_centered_u8)
 

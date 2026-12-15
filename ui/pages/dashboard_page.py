@@ -48,11 +48,12 @@ CATEGORIES: tuple[CategorySpec, ...] = (
         key="basics",
         title="Image Basics",
         icon="basics",
-        description="Inspect dimensions, pixel values, grayscale conversion, and min/max bounds.",
+        description="Inspect dimensions, pixel values, grayscale conversion, min/max bounds, and W4 connectivity/CCL.",
         tools=(
             ("image_info", "Image Information"),
             ("grayscale_conversion", "Grayscale Conversion"),
             ("min_max_intensity", "Min && Max Intensity"),
+            ("connectivity_analysis", "Connectivity && Labeling"),
         ),
     ),
     CategorySpec(
@@ -72,10 +73,11 @@ CATEGORIES: tuple[CategorySpec, ...] = (
         key="histogram",
         title="Histogram Processing",
         icon="histogram",
-        description="Compute 0–255 gray-level distributions and equalize global contrast.",
+        description="Compute 0–255 gray-level distributions, equalize contrast, and apply piecewise contrast stretching.",
         tools=(
             ("histogram_calculation", "Histogram Calculation"),
             ("histogram_equalization", "Histogram Equalization"),
+            ("contrast_stretching", "Contrast Stretching"),
         ),
     ),
     CategorySpec(
@@ -111,13 +113,14 @@ CATEGORIES: tuple[CategorySpec, ...] = (
         key="edges",
         title="Edge Detection",
         icon="edges",
-        description="Extract signed float32 gradient and Laplacian responses across all directions.",
+        description="Extract signed float32 gradient/Laplacian responses and the 6-stage Sobel pipeline.",
         tools=(
             ("laplacian", "Laplacian"),
             ("sobel_horizontal", "Horizontal Sobel (Gy)"),
             ("sobel_vertical", "Vertical Sobel (Gx)"),
             ("diagonal_edge", "Diagonal Edge (GD)"),
             ("combined_edges", "Combined Edges"),
+            ("sobel_gradient_pipeline", "Sobel Gradient Pipeline"),
         ),
     ),
     CategorySpec(
@@ -133,20 +136,26 @@ CATEGORIES: tuple[CategorySpec, ...] = (
         key="morphology",
         title="Morphological Operations",
         icon="morphology",
-        description="Threshold to binary (T=128) and expand or shrink structures via 9×9 structuring elements.",
+        description="Dilation, Erosion, Opening, Closing, and Morphological Gradient with configurable SE and anchor.",
         tools=(
             ("dilation", "Dilation (9x9 SE)"),
             ("erosion", "Erosion (9x9 SE)"),
+            ("opening", "Opening"),
+            ("closing", "Closing"),
+            ("morphological_gradient", "Morphological Gradient"),
         ),
     ),
     CategorySpec(
         key="segmentation",
         title="Segmentation",
         icon="segmentation",
-        description="Isolate edge-based LoG boundaries (5×5 kernel) and global threshold masks (T=128).",
+        description="LoG edge, global/iterative thresholding, region growing, and Huffman compression workbench.",
         tools=(
             ("log_segmentation", "LoG Edge-Based Segmentation"),
             ("threshold_segmentation", "Threshold-Based Segmentation"),
+            ("iterative_thresholding", "Iterative Thresholding"),
+            ("region_growing", "Region Growing"),
+            ("huffman_compression", "Huffman Compression"),
         ),
     ),
 )
@@ -281,6 +290,7 @@ class DashboardPage(QWidget):
             "Active Workspace Image",
             "Drop an image anywhere or click Open Image (Ctrl+O)",
             show_zoom_pill=False,
+            compact_header=True,
         )
         self._preview_card.setMaximumHeight(220)
         self._preview_card.setMinimumWidth(250)

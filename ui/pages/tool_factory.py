@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QWidget
 from core.image_state import ImageState
 from ui.pages.base_tool_page import BaseToolPage
 from ui.pages.basics_pages import (
+    ConnectivityAnalysisPage,
     GrayscaleConversionPage,
     ImageInfoPage,
     MinMaxIntensityPage,
@@ -25,6 +26,7 @@ from ui.pages.edge_pages import (
     CombinedEdgesPage,
     DiagonalEdgePage,
     LaplacianPage,
+    SobelGradientPipelinePage,
     SobelHorizontalPage,
     SobelVerticalPage,
 )
@@ -37,6 +39,7 @@ from ui.pages.geometry_pages import (
     TranslationPage,
 )
 from ui.pages.histogram_pages import (
+    ContrastStretchingPage,
     HistogramCalculationPage,
     HistogramEqualizationPage,
 )
@@ -47,8 +50,20 @@ from ui.pages.intensity_pages import (
     NegativePage,
     PowerGammaPage,
 )
-from ui.pages.morphology_pages import DilationPage, ErosionPage
-from ui.pages.segmentation_pages import LoGSegmentationPage, ThresholdSegmentationPage
+from ui.pages.morphology_pages import (
+    ClosingPage,
+    DilationPage,
+    ErosionPage,
+    MorphologicalGradientPage,
+    OpeningPage,
+)
+from ui.pages.segmentation_pages import (
+    HuffmanCompressionPage,
+    IterativeThresholdingPage,
+    LoGSegmentationPage,
+    RegionGrowingPage,
+    ThresholdSegmentationPage,
+)
 from ui.pages.smoothing_pages import (
     CircularFilterPage,
     ConeFilterPage,
@@ -63,19 +78,21 @@ from ui.pages.smoothing_pages import (
 ToolPageFactory = Callable[[ImageState, QWidget | None], BaseToolPage]
 
 TOOL_PAGE_CLASSES: dict[str, type[BaseToolPage]] = {
-    # Image Basics (3)
+    # Image Basics (4)
     "image_info": ImageInfoPage,
     "grayscale_conversion": GrayscaleConversionPage,
     "min_max_intensity": MinMaxIntensityPage,
+    "connectivity_analysis": ConnectivityAnalysisPage,
     # Geometric Transformations (5)
     "translation": TranslationPage,
     "rotation": RotationPage,
     "flipping": FlippingPage,
     "scaling": ScalingPage,
     "skewing": SkewingPage,
-    # Histogram Processing (2)
+    # Histogram Processing (3)
     "histogram_calculation": HistogramCalculationPage,
     "histogram_equalization": HistogramEqualizationPage,
+    "contrast_stretching": ContrastStretchingPage,
     # Intensity Transformations (5)
     "negative": NegativePage,
     "logarithmic": LogarithmicPage,
@@ -91,20 +108,27 @@ TOOL_PAGE_CLASSES: dict[str, type[BaseToolPage]] = {
     "median_filter": MedianFilterPage,
     "min_filter": MinFilterPage,
     "max_filter": MaxFilterPage,
-    # Edge Detection (5)
+    # Edge Detection (6)
     "laplacian": LaplacianPage,
     "sobel_horizontal": SobelHorizontalPage,
     "sobel_vertical": SobelVerticalPage,
     "diagonal_edge": DiagonalEdgePage,
     "combined_edges": CombinedEdgesPage,
+    "sobel_gradient_pipeline": SobelGradientPipelinePage,
     # Frequency Domain (1)
     "ideal_low_pass_dft": IdealLowPassDFTPage,
-    # Morphological Operations (2)
+    # Morphological Operations (5)
     "dilation": DilationPage,
     "erosion": ErosionPage,
-    # Segmentation (2)
+    "opening": OpeningPage,
+    "closing": ClosingPage,
+    "morphological_gradient": MorphologicalGradientPage,
+    # Segmentation & Compression (5)
     "log_segmentation": LoGSegmentationPage,
     "threshold_segmentation": ThresholdSegmentationPage,
+    "iterative_thresholding": IterativeThresholdingPage,
+    "region_growing": RegionGrowingPage,
+    "huffman_compression": HuffmanCompressionPage,
 }
 
 

@@ -20,17 +20,27 @@ from core.capabilities import TOOL_CAPABILITIES, get_tool_capability
 from core.image_io import save_image
 from core.image_state import ImageState
 from core.sample_images import create_grayscale_test_image, create_rgb_test_image
-from operations.basics import grayscale_conversion, image_info, min_max_intensity
+from operations.basics import (
+    connectivity_analysis,
+    grayscale_conversion,
+    image_info,
+    min_max_intensity,
+)
 from operations.edges import (
     combined_edges,
     diagonal_edge,
     laplacian,
+    sobel_gradient_pipeline,
     sobel_horizontal,
     sobel_vertical,
 )
 from operations.frequency_domain import ideal_low_pass
 from operations.geometry import flipping, rotation, scaling, skewing, translation
-from operations.histogram import histogram_calculation, histogram_equalization
+from operations.histogram import (
+    contrast_stretching,
+    histogram_calculation,
+    histogram_equalization,
+)
 from operations.intensity import (
     bit_plane_slicing,
     gray_level_slicing,
@@ -38,8 +48,20 @@ from operations.intensity import (
     negative,
     power_gamma,
 )
-from operations.morphology import dilation, erosion
-from operations.segmentation import log_segmentation, threshold_segmentation
+from operations.morphology import (
+    closing,
+    dilation,
+    erosion,
+    morphological_gradient,
+    opening,
+)
+from operations.segmentation import (
+    huffman_compression,
+    iterative_thresholding,
+    log_segmentation,
+    region_growing,
+    threshold_segmentation,
+)
 from operations.smoothing import (
     circular_filter,
     cone_filter,
@@ -73,6 +95,7 @@ OPERATION_RUNNERS: dict[str, Callable[[np.ndarray], Any]] = {
     "image_info": lambda img: image_info.apply(img),
     "grayscale_conversion": lambda img: grayscale_conversion.apply(img),
     "min_max_intensity": lambda img: min_max_intensity.apply(img),
+    "connectivity_analysis": lambda img: connectivity_analysis.apply_detailed(img),
     "translation": lambda img: translation.apply(img),
     "rotation": lambda img: rotation.apply(img),
     "flipping": lambda img: flipping.apply(img),
@@ -82,6 +105,7 @@ OPERATION_RUNNERS: dict[str, Callable[[np.ndarray], Any]] = {
     "histogram_equalization": lambda img: histogram_equalization.apply(
         img, mode="clahe", preserve_color=True
     ),
+    "contrast_stretching": lambda img: contrast_stretching.apply_detailed(img),
     "negative": lambda img: negative.apply(img),
     "logarithmic": lambda img: logarithmic.apply(img),
     "power_gamma": lambda img: power_gamma.apply(img),
@@ -100,11 +124,18 @@ OPERATION_RUNNERS: dict[str, Callable[[np.ndarray], Any]] = {
     "sobel_vertical": lambda img: sobel_vertical.apply(img),
     "diagonal_edge": lambda img: diagonal_edge.apply(img),
     "combined_edges": lambda img: combined_edges.apply(img),
+    "sobel_gradient_pipeline": lambda img: sobel_gradient_pipeline.apply_detailed(img),
     "ideal_low_pass_dft": lambda img: ideal_low_pass.apply(img, cutoff_radius=20),
     "dilation": lambda img: dilation.apply(img),
     "erosion": lambda img: erosion.apply(img),
+    "opening": lambda img: opening.apply(img),
+    "closing": lambda img: closing.apply(img),
+    "morphological_gradient": lambda img: morphological_gradient.apply(img),
     "log_segmentation": lambda img: log_segmentation.apply(img),
     "threshold_segmentation": lambda img: threshold_segmentation.apply(img),
+    "iterative_thresholding": lambda img: iterative_thresholding.apply_detailed(img),
+    "region_growing": lambda img: region_growing.apply_detailed(img),
+    "huffman_compression": lambda img: huffman_compression.apply_detailed(img),
 }
 
 
@@ -118,7 +149,7 @@ def qt_app() -> QApplication:
 
 def test_capability_registry_covers_all_33_tools(qt_app: QApplication) -> None:
     window = MainWindow()
-    assert len(TOOL_CAPABILITIES) == 33
+    assert len(TOOL_CAPABILITIES) == 42
     assert set(TOOL_CAPABILITIES.keys()) == set(window.tool_ids)
     assert set(OPERATION_RUNNERS.keys()) == set(window.tool_ids)
 
@@ -150,7 +181,9 @@ def test_operation_rgb_and_grayscale_matrix(tool_id: str) -> None:
     else:
         out_rgb = _extract_output_image(tool_id, rgb_res)
         assert out_rgb is not None and out_rgb.dtype == np.uint8
-        if cap.native_rgb and tool_id != "grayscale_conversion":
+        if tool_id == "connectivity_analysis":
+            assert out_rgb.ndim == 3 and out_rgb.shape[2] == 3
+        elif cap.native_rgb and tool_id != "grayscale_conversion":
             assert out_rgb.ndim == 3 and out_rgb.shape[2] == 3
         else:
             assert out_rgb.ndim == 2
@@ -165,7 +198,10 @@ def test_operation_rgb_and_grayscale_matrix(tool_id: str) -> None:
     else:
         out_gray = _extract_output_image(tool_id, gray_res)
         assert out_gray is not None and out_gray.dtype == np.uint8
-        assert out_gray.ndim == 2
+        if tool_id == "connectivity_analysis":
+            assert out_gray.ndim == 3 and out_gray.shape[2] == 3
+        else:
+            assert out_gray.ndim == 2
 
     # 3. Reject invalid inputs cleanly
     invalid_inputs: list[tuple[Any, type[Exception]]] = [

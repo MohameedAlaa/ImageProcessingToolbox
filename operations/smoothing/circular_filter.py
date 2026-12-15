@@ -20,6 +20,7 @@ import cv2
 import numpy as np
 
 from core.validation import validate_image
+from operations.smoothing.border_handling import BORDER_REFLECTION, filter2d_with_border
 
 DIVISOR: int = 21
 RAW_KERNEL: np.ndarray = np.array(
@@ -35,11 +36,12 @@ RAW_KERNEL: np.ndarray = np.array(
 KERNEL: np.ndarray = RAW_KERNEL.astype(np.float64) / float(DIVISOR)
 
 
-def apply(image: np.ndarray) -> np.ndarray:
+def apply(image: np.ndarray, border_mode: str = BORDER_REFLECTION) -> np.ndarray:
     """Apply the 5x5 Circular disk smoothing filter (divisor 21).
 
     Args:
         image: Input 2D grayscale or 3D BGR/BGRA image array.
+        border_mode: ``"reflection"`` (default), ``"ignore"`` (preserve borders), or ``"null"`` (zero padding).
 
     Expected Input Format:
         ``uint8`` grayscale or BGR image array.
@@ -54,4 +56,4 @@ def apply(image: np.ndarray) -> np.ndarray:
     validate_image(image)
 
     # STEP 2: Convolve image with the normalized 5x5 Circular kernel (divisor 21).
-    return cv2.filter2D(image, -1, KERNEL)
+    return filter2d_with_border(image, KERNEL, border_mode=border_mode)

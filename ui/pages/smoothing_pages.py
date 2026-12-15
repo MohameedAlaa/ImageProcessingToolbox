@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from core.image_state import ImageState
 from operations.smoothing import (
+    border_handling,
     circular_filter,
     cone_filter,
     gaussian_filter,
@@ -63,12 +64,26 @@ class _SmoothingBasePage(BaseToolPage):
                 "parameters": f"Kernel Size = {k_shape}, Divisor = {module.DIVISOR}",
                 "output": "Smoothed image with high-frequency noise and sharp transitions attenuated.",
             },
-            has_parameters=False,
+            has_parameters=True,
             default_save_name=f"{tool_id}.png",
             processed_title="Smoothed Output",
             parent=parent,
         )
         self.clear_no_params_notice()
+
+        border_card = QFrame()
+        border_card.setObjectName("MatrixCell")
+        border_lay = QHBoxLayout(border_card)
+        border_lay.setContentsMargins(10, 8, 10, 8)
+        border_lay.addWidget(QLabel("Border Handling:"))
+        self.border_combo = QComboBox()
+        self.border_combo.addItem("Reflection (Mirror)", border_handling.BORDER_REFLECTION)
+        self.border_combo.addItem("Ignore (Preserve Border)", border_handling.BORDER_IGNORE)
+        self.border_combo.addItem("Null (Zero Padding)", border_handling.BORDER_NULL)
+        self.border_combo.currentIndexChanged.connect(lambda _i: self.schedule_auto_run(10))
+        border_lay.addWidget(self.border_combo, stretch=1)
+        self.controls_layout.addWidget(border_card)
+
         self.kernel_view = KernelMatrixView(
             title=f"{title} Kernel ({k_shape})",
             matrix=module.RAW_KERNEL,
@@ -78,16 +93,24 @@ class _SmoothingBasePage(BaseToolPage):
         self.controls_layout.addWidget(self.kernel_view)
         self.controls_layout.addStretch(1)
 
+    def get_parameters_signature(self) -> tuple[object, ...]:
+        return (self.border_combo.currentData(),)
+
+    def reset_parameters(self) -> None:
+        self.border_combo.setCurrentIndex(0)
+        self.schedule_auto_run(10)
+
     def get_diagnostics(self) -> dict[str, str]:
         k_shape = f"{self._module.RAW_KERNEL.shape[0]}×{self._module.RAW_KERNEL.shape[1]}"
         return {
             "Kernel Dimensions": k_shape,
             "Normalization Divisor": f"÷ {self._module.DIVISOR}",
+            "Border Handling": str(self.border_combo.currentText()),
         }
 
     def execute_operation(self, image: np.ndarray) -> np.ndarray:
-        """Invoke the bound smoothing filter module's apply(image) function."""
-        return self._module.apply(image)
+        """Invoke the bound smoothing filter module's apply(image, border_mode=...) function."""
+        return self._module.apply(image, border_mode=str(self.border_combo.currentData()))
 
 
 # ============================================================
@@ -264,6 +287,16 @@ class _OrderStatisticPage(BaseToolPage):
         row.addWidget(self.ksize_combo)
         ctrl_layout.addLayout(row)
 
+        border_row = QHBoxLayout()
+        border_row.addWidget(QLabel("Border:"))
+        self.border_combo = QComboBox()
+        self.border_combo.addItem("Ignore (Preserve Border)", border_handling.BORDER_IGNORE)
+        self.border_combo.addItem("Reflection (Mirror)", border_handling.BORDER_REFLECTION)
+        self.border_combo.addItem("Null (Zero Padding)", border_handling.BORDER_NULL)
+        self.border_combo.currentIndexChanged.connect(self._on_params_changed)
+        border_row.addWidget(self.border_combo, stretch=1)
+        ctrl_layout.addLayout(border_row)
+
         self._ksize_readout = QLabel("")
         self._ksize_readout.setObjectName("MonoValue")
         self._ksize_readout.setWordWrap(True)
@@ -384,6 +417,7 @@ class _OrderStatisticPage(BaseToolPage):
         return {
             "Window Size": f"{k} × {k} ({k * k} samples)",
             "Processing Mode": self._mode_label(self._image_state.get_image()),
+            "Border Handling": str(self.border_combo.currentText()),
             "Filter Type": f"Order-statistic filter ({self._STAT_LABEL})",
         }
 
@@ -392,6 +426,7 @@ class _OrderStatisticPage(BaseToolPage):
             image,
             ksize=self._current_ksize(),
             preserve_color=self.color_mode_checkbox.isChecked(),
+            border_mode=str(self.border_combo.currentData()),
         )
 
     def execute_operation(self, image: np.ndarray) -> np.ndarray:
@@ -430,6 +465,7 @@ class MedianFilterPage(_OrderStatisticPage):
             ksize=self._current_ksize(),
             preserve_color=self.color_mode_checkbox.isChecked(),
             mode=median_filter.MODE_OPENCV if self._use_opencv() else median_filter.MODE_ACADEMIC_MANUAL,
+            border_mode=str(self.border_combo.currentData()),
         )
 
 

@@ -72,7 +72,7 @@ def test_sidebar_applied_ai_registration_and_workspace_isolation(qt_app: QApplic
 
     # Protected academic invariants remain intact
     assert len(CATEGORIES) == 9
-    assert len(window.tool_ids) == 33
+    assert len(window.tool_ids) == 42
     assert "plate_recognition" not in window.tool_ids
     assert len(APPLIED_AI_WORKSPACES) == 1
 

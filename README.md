@@ -1,6 +1,6 @@
 # PixelLab | Image Processing Toolbox
 
-A modern **PySide6** desktop workstation implementing classical digital image processing algorithms from **11 authoritative C++ OpenCV source files** and **18 Digital Image Processing Labs** in clean, modular Python — organized around three permanent top-level workspaces: **Dashboard** (33 academic operations across 9 categories), **Editor Studio** (contextual three-column editor with standalone Noise synthesis and full 33-operation Dashboard feature parity), and **Plate OCR** (offline Applied AI bilingual Arabic & English ANPR).
+A modern **PySide6** desktop workstation implementing classical digital image processing algorithms from **all 11 university lecture PDFs (W1&2 through W12)**, **11 authoritative C++ OpenCV source files**, and **18 Digital Image Processing Labs** in clean, modular Python — organized around three permanent top-level workspaces: **Dashboard** (42 academic operations across 9 categories), **Editor Studio** (contextual three-column editor with standalone Noise synthesis and full 42-operation Dashboard feature parity), and **Plate OCR** (offline Applied AI bilingual Arabic & English ANPR).
 
 ![PixelLab Dashboard](docs/screenshots/pixellab_dashboard.png)
 
@@ -11,17 +11,17 @@ A modern **PySide6** desktop workstation implementing classical digital image pr
 - **Contextual Left Sidebar:** Dynamically adapts to the active workspace — collapsible 9-category / 33-operation Toolbox browser in **Dashboard**, grouped Editor tools (`Canvas`, `Geometry`, `Adjustments`, `Effects`) plus the Dashboard-identical 9-category **`Classic Processing`** catalog (all `33` academic operations across `9` categories `[3, 5, 2, 5, 8, 5, 1, 2, 2]`) in **Editor Studio**, and offline ANPR quick actions in **Plate OCR**.
 - **Global Command Palette (`Ctrl+K`):** Multi-word search across Dashboard tools, Editor Studio tools (`Noise`, `Light & Color`, `Crop`, `Rotate`, `Flip`, `Resize`, `Selection`, `History`, and `Classic Processing` ops), and **Plate OCR** (including backward-compatible `"Arabic Plate OCR"` aliases).
 
-### 1. Academic Image Processing Toolbox (33 Modules · 9 Categories)
-- **Image Basics (`3`):** `image_info`, `grayscale_conversion`, `min_max_intensity`
+### 1. Academic Image Processing Toolbox (42 Modules · 9 Categories)
+- **Image Basics (`4`):** `image_info` (with intensity & dynamic range + click-to-inspect), `grayscale_conversion`, `min_max_intensity`, `connectivity_analysis` (W4/W5: 4/8/m-adjacency, `De`/`D4`/`D8` distances, shortest m-path, 4-conn CCL)
 - **Geometric Transformations (`5`):** `translation`, `rotation`, `flipping`, `scaling` (Academic `2×` crop, Custom X/Y, and Lab 04 ROI Zoom), `skewing`
-- **Histogram Processing (`2`):** `histogram_calculation` (with Lab 05 bright object highlight `detect_object`), `histogram_equalization` (Classic Global HE + CLAHE with `YCrCb` luminance color preservation)
-- **Intensity Transformations (`5`):** `negative`, `logarithmic`, `power_gamma`, `bit_plane_slicing`, `gray_level_slicing` (Lab 11 `100..200` + Legacy `130..200`, Preserve & Suppress modes)
-- **Smoothing Filters (`8`):** `traditional_filter` (`3×3 / 9`), `gaussian_filter` (Lab 12 `3×3 / 16`), `pyramidal_filter` (`5×5 / 81`), `circular_filter` (`5×5 / 21`), `cone_filter` (`5×5 / 25`), `median_filter` (Lab 15 Manual `3×3` + Legacy OpenCV `7×7`), `min_filter` (`3×3`), `max_filter` (`3×3`)
-- **Edge Detection (`5`):** `laplacian`, `sobel_horizontal` (`Gy`), `sobel_vertical` (`Gx`), `diagonal_edge` (`GD`), `combined_edges` (signed `CV_32F` responses)
-- **Frequency Domain (`1`):** `ideal_low_pass_dft` (optimal even zero-padded `cv2.dft`, cached quadrant-shifted spectrum, circular mask `D < D0`, `YCrCb` luminance color preservation & Academic Grayscale toggle)
-- **Morphological Operations (`2`):** `dilation`, `erosion` (`9×9 CV_8U` structuring element, `T=128` binary threshold + Legacy Demo `T=50` preset, Binary Input stage preview)
-- **Segmentation (`2`):** `log_segmentation` (`5×5` zero-sum LoG kernel, `CV_8UC1` Academic & signed `CV_32F` modes), `threshold_segmentation` (`T=128` across `0..255` + Legacy Demo `T=100` across `0..200`)
-- **Strict Academic Integrity:** Preserves original mathematical formulas, kernels, normalization divisors, and default parameters from the C++ references without adding unauthorized algorithms (such as Editor Noise) to the Toolbox.
+- **Histogram Processing (`3`):** `histogram_calculation` (with Lab 05 bright object highlight `detect_object`), `histogram_equalization` (Classic Global HE + CLAHE with `YCrCb` luminance color preservation), `contrast_stretching` (W6 piecewise-linear `r1, r2, s1, s2, L`, transfer LUT, histograms, `L=8` lecture preset)
+- **Intensity Transformations (`5`):** `negative`, `logarithmic`, `power_gamma`, `bit_plane_slicing` (extraction + multi-plane reconstruction), `gray_level_slicing` (Lab 11 `100..200` + Legacy `130..200`, Preserve & Suppress modes)
+- **Smoothing Filters (`8`):** `traditional_filter` (`3×3 / 9`), `gaussian_filter` (Lab 12 `3×3 / 16`), `pyramidal_filter` (`5×5 / 81`), `circular_filter` (`5×5 / 21`), `cone_filter` (`5×5 / 25`), `median_filter` (Lab 15 Manual `3×3` + Legacy OpenCV `7×7`), `min_filter` (`3×3`), `max_filter` (`3×3`) — all 8 with selectable W8 border handling (`Ignore`, `Reflection`, `Null`)
+- **Edge Detection (`6`):** `laplacian`, `sobel_horizontal` (`Gy`), `sobel_vertical` (`Gx`), `diagonal_edge` (`GD`), `combined_edges`, `sobel_gradient_pipeline` (W9 6-stage pipeline: Original, signed `Gx`, signed `Gy`, `sqrt(Gx²+Gy²)`, Normalized, Thresholded Binary)
+- **Frequency Domain (`1`):** `ideal_low_pass_dft` (optimal even zero-padded `cv2.dft`, Padded Input stage, cached quadrant-shifted spectrum, circular mask `D < D0`, `YCrCb` luminance color preservation & Academic Grayscale toggle)
+- **Morphological Operations (`5`):** `dilation`, `erosion`, `opening` `(A ⊖ B) ⊕ B`, `closing` `(A ⊕ B) ⊖ B`, `morphological_gradient` `(A ⊕ B) - (A ⊖ B)` — all with configurable SE width/height/shape, non-centered origin/anchor, and Fit/Hit/Miss explanations
+- **Segmentation & Compression (`5`):** `log_segmentation`, `threshold_segmentation`, `iterative_thresholding` (W12 automatic `T=0.5*(μ1+μ2)` convergence), `region_growing` (W12 4-way default + tolerance), `huffman_compression` (W12 real deterministic Huffman binary encoder/decoder, CRC32 validation, `L_avg`/`CR`/`RMSE`/`PSNR`, lecture example preset, plus clearly labeled optional Educational Quantization Extension)
+- **Academic Documentation:** See [docs/LECTURE_COVERAGE_MATRIX.md](docs/LECTURE_COVERAGE_MATRIX.md) and [docs/DOCTOR_DEMO_GUIDE.md](docs/DOCTOR_DEMO_GUIDE.md).
 
 ### 2. Independent Editor Studio Workspace (3-Column Layout · Noise · Full 33-Op Dashboard Parity)
 ![PixelLab Editor Studio](docs/screenshots/pixellab_editor_studio.png)
@@ -54,12 +54,12 @@ ImageProcessingToolbox/
 │   ├── branding/                 # Official logo PNG, square P icon PNG, and 7-size ICO
 │   └── models/anpr/              # Verified offline ONNX weights + SHA-256 manifest + notices
 ├── core/                         # Input validation, Unicode-safe I/O, capability matrix, ImageState
-├── editor/                       # Isolated EditorDocument, Selection masks, BasicEdits, Noise, 33-op adapter
-├── operations/                   # 33 standalone image processing modules across 9 packages
+├── editor/                       # Isolated EditorDocument, Selection masks, BasicEdits, Noise, 42-op adapter
+├── operations/                   # 42 standalone image processing modules across 9 packages
 ├── packaging/                    # Icon generator, build, install, uninstall PowerShell scripts
-├── ui/                           # PySide6 theme, widgets, shared tool_factory, Dashboard, 33 tool pages, Editor, ANPR
-├── docs/                         # Concepts guide, code discussion index, Q&A, Visual QA screenshots
-└── tests/                        # 26 pytest suites (unit, integration, 33-op parity, Noise, UI/UX, navigation, GUI, real-ONNX)
+├── ui/                           # PySide6 theme, widgets, shared tool_factory, Dashboard, 42 tool pages, Editor, ANPR
+├── docs/                         # Lecture coverage matrix, Doctor demo guide, concepts guide, Q&A, Visual QA
+└── tests/                        # 27 pytest suites (unit, integration, 42-op parity, Noise, UI/UX, navigation, GUI, real-ONNX)
 ```
 
 ## Installation & Launch
@@ -77,7 +77,7 @@ ImageProcessingToolbox/
    python main.py
    ```
 
-4. Run the full test suite (`310` tests across unit, Editor, 33-op Dashboard/Editor parity, Noise, UI/UX audit, navigation, GUI, real-ONNX bilingual ANPR, and audit regressions):
+4. Run the full test suite (`355` tests across unit, lecture PDF verification, Editor, 42-op Dashboard/Editor parity, Noise, UI/UX audit, navigation, GUI, real-ONNX bilingual ANPR, and audit regressions):
 
    ```powershell
    python -m pytest -v
@@ -86,7 +86,7 @@ ImageProcessingToolbox/
 ## Keyboard Shortcuts
 
 - `Ctrl+O`: Load an image into the active workspace (`Toolbox`, `Editor Studio`, or `Plate OCR`)
-- `Ctrl+K`: Open Quick Tool Search command palette (multi-word search across all 33 tools & workspaces)
+- `Ctrl+K`: Open Quick Tool Search command palette (multi-word search across all 42 tools & workspaces)
 - `F5`: Run / Recalculate the active Toolbox operation or start `Plate OCR` recognition
 - `Ctrl+S`: Export the processed, edited, or recognized output
 - `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`: Undo / Redo inside Editor Studio

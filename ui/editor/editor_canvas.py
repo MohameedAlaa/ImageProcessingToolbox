@@ -47,6 +47,7 @@ class EditorCanvas(QWidget):
     crop_rect_changed = Signal(int, int, int, int)
     selection_changed = Signal(object)
     open_requested = Signal()
+    pixel_hovered = Signal(int, int)
 
     MIN_ZOOM: float = 0.10
     MAX_ZOOM: float = 8.00
@@ -406,6 +407,17 @@ class EditorCanvas(QWidget):
         iy = (pt.y() - rect.top()) / self._zoom
         return (ix, iy)
 
+    def canvas_to_pixel(self, pt: QPointF) -> tuple[int, int] | None:
+        """Convert widget coordinates under active zoom and pan to exact ``(row, col)`` or ``None``."""
+        if self._img_w <= 0 or self._img_h <= 0:
+            return None
+        ix, iy = self.canvas_to_image(pt)
+        col = int(np.floor(ix))
+        row = int(np.floor(iy))
+        if 0 <= row < self._img_h and 0 <= col < self._img_w:
+            return (row, col)
+        return None
+
     def image_to_canvas(self, img_x: float, img_y: float) -> QPointF:
         """Convert image pixel coordinates to widget canvas coordinates."""
         rect = self._image_draw_rect()
@@ -546,6 +558,11 @@ class EditorCanvas(QWidget):
         if self._img_w <= 0:
             return
         pos = event.position()
+        hovered = self.canvas_to_pixel(pos)
+        if hovered is not None:
+            self.pixel_hovered.emit(hovered[0], hovered[1])
+        else:
+            self.pixel_hovered.emit(-1, -1)
         if self._drag_kind is None:
             self._update_hover_cursor(pos)
             return

@@ -21,7 +21,14 @@ from PySide6.QtWidgets import (
 )
 
 from core.image_state import ImageState
-from operations.morphology import dilation, erosion, structuring_element
+from operations.morphology import (
+    closing,
+    dilation,
+    erosion,
+    morphological_gradient,
+    opening,
+    structuring_element,
+)
 from ui.pages.base_tool_page import BaseToolPage
 from ui.widgets.image_viewer import ImageViewer
 
@@ -67,11 +74,17 @@ class StructuringElementPreview(QFrame):
         self._summary_label.setWordWrap(True)
         layout.addWidget(self._summary_label)
 
-    def set_structuring_element(self, se: np.ndarray, shape: str) -> None:
-        """Render binary structuring element cells cleanly within inspector width."""
+    def set_structuring_element(
+        self,
+        se: np.ndarray,
+        shape: str,
+        anchor: tuple[int, int] | None = None,
+    ) -> None:
+        """Render binary structuring element cells and highlight origin/anchor cleanly."""
         rows, cols = se.shape
         ones = int(np.count_nonzero(se))
         total = int(se.size)
+        ax, ay = anchor if anchor is not None else (cols // 2, rows // 2)
 
         max_dim = max(rows, cols)
         cell_px = max(4, min(14, 108 // max(1, max_dim)))
@@ -86,17 +99,23 @@ class StructuringElementPreview(QFrame):
         painter.setPen(pen)
 
         active_color = QColor("#4F8BFF")
+        anchor_color = QColor("#F59E0B")
         inactive_color = QColor("#151C28")
         for r in range(rows):
             for c in range(cols):
-                fill = active_color if se[r, c] > 0 else inactive_color
+                if r == ay and c == ax:
+                    fill = anchor_color
+                else:
+                    fill = active_color if se[r, c] > 0 else inactive_color
                 painter.fillRect(c * cell_px + 1, r * cell_px + 1, cell_px - 1, cell_px - 1, fill)
                 painter.drawRect(c * cell_px, r * cell_px, cell_px, cell_px)
         painter.end()
 
         self._canvas_label.setPixmap(pixmap)
         shape_name = self._SHAPE_LABELS.get(shape, shape)
-        self._summary_label.setText(f"{cols}×{rows} {shape_name} · {ones}/{total} active")
+        self._summary_label.setText(
+            f"{cols}×{rows} {shape_name} · {ones}/{total} active · Anchor=({ax},{ay})"
+        )
 
 
 class _MorphologyBasePage(BaseToolPage):
@@ -112,6 +131,7 @@ class _MorphologyBasePage(BaseToolPage):
         academic_info: dict[str, str],
         image_state: ImageState,
         parent: QWidget | None = None,
+        source_file: str = "02_median_dilation_erosion.cpp",
     ) -> None:
         self._module = module
         self._last_details: dict[str, object] | None = None
@@ -120,7 +140,7 @@ class _MorphologyBasePage(BaseToolPage):
             tool_id=tool_id,
             title=title,
             subtitle=subtitle,
-            source_file="02_median_dilation_erosion.cpp",
+            source_file=source_file,
             image_state=image_state,
             academic_info=academic_info,
             has_parameters=True,
@@ -251,11 +271,34 @@ class _MorphologyBasePage(BaseToolPage):
         dims_row.addWidget(self.se_height_spin)
         dims_row.addStretch(1)
         se_layout.addLayout(dims_row)
+
+        anchor_row = QHBoxLayout()
+        anchor_row.setSpacing(6)
+        anchor_row.addWidget(QLabel("Anchor X:"))
+        self.anchor_x_spin = QSpinBox()
+        self.anchor_x_spin.setRange(-1, 20)
+        self.anchor_x_spin.setValue(-1)
+        self.anchor_x_spin.setToolTip("Origin X inside SE (-1 = centered at width // 2)")
+        self.anchor_x_spin.setMaximumWidth(64)
+        anchor_row.addWidget(self.anchor_x_spin)
+        anchor_row.addWidget(QLabel("Y:"))
+        self.anchor_y_spin = QSpinBox()
+        self.anchor_y_spin.setRange(-1, 20)
+        self.anchor_y_spin.setValue(-1)
+        self.anchor_y_spin.setToolTip("Origin Y inside SE (-1 = centered at height // 2)")
+        self.anchor_y_spin.setMaximumWidth(64)
+        anchor_row.addWidget(self.anchor_y_spin)
+        anchor_row.addStretch(1)
+        se_layout.addLayout(anchor_row)
+
         self.controls_layout.addWidget(se_card)
 
         self.se_preview = StructuringElementPreview()
         self.controls_layout.addWidget(self.se_preview)
         self.controls_layout.addStretch(1)
+
+        self.anchor_x_spin.valueChanged.connect(lambda _v: self._on_se_changed())
+        self.anchor_y_spin.valueChanged.connect(lambda _v: self._on_se_changed())
 
         # Wire Signals
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
@@ -379,6 +422,7 @@ class _MorphologyBasePage(BaseToolPage):
         info: dict[str, str] = {
             "Pipeline Mode": "Academic Binary" if self._current_mode() == "binary" else "Extended Grayscale",
             "Structuring Element": f"{self.se_width_spin.value()} × {self.se_height_spin.value()} {self._current_shape()}",
+            "Origin / Anchor": str(self._resolved_anchor()),
         }
         if self._current_mode() == structuring_element.MODE_BINARY:
             info["Binary Threshold"] = f"T = {self.threshold_spin.value()} (THRESH_BINARY)"
@@ -391,17 +435,33 @@ class _MorphologyBasePage(BaseToolPage):
                 info["Foreground Area"] = f"{int(fg_b):,} → {int(fg_a):,} px ({sign}{delta:,})"
         return info
 
+    def _resolved_anchor(self) -> tuple[int, int]:
+        w = self.se_width_spin.value()
+        h = self.se_height_spin.value()
+        ax = min(self.anchor_x_spin.value(), w - 1) if self.anchor_x_spin.value() >= 0 else -1
+        ay = min(self.anchor_y_spin.value(), h - 1) if self.anchor_y_spin.value() >= 0 else -1
+        return structuring_element.validate_anchor(ax, ay, w, h)
+
     def execute_operation(self, image: np.ndarray) -> np.ndarray:
-        """Run morphological Dilation/Erosion and update binary intermediate preview."""
+        """Run morphological operation and update binary intermediate preview + SE anchor."""
+        w = self.se_width_spin.value()
+        h = self.se_height_spin.value()
+        ax = min(self.anchor_x_spin.value(), w - 1) if self.anchor_x_spin.value() >= 0 else -1
+        ay = min(self.anchor_y_spin.value(), h - 1) if self.anchor_y_spin.value() >= 0 else -1
         details = self._module.apply_detailed(
             image,
             threshold=self.threshold_spin.value(),
-            kernel_width=self.se_width_spin.value(),
-            kernel_height=self.se_height_spin.value(),
+            kernel_width=w,
+            kernel_height=h,
             shape=self._current_shape(),
             mode=self._current_mode(),
+            anchor_x=ax,
+            anchor_y=ay,
         )
         self._last_details = details
+        se = details.get("structuring_element")
+        if isinstance(se, np.ndarray):
+            self.se_preview.set_structuring_element(se, self._current_shape(), anchor=details.get("anchor"))  # type: ignore[arg-type]
         bin_img = details.get("binary_image")
         if isinstance(bin_img, np.ndarray):
             self.binary_viewer.set_image(bin_img)
@@ -433,9 +493,9 @@ class DilationPage(_MorphologyBasePage):
                     "cv2.dilate using a 9×9 all-ones CV_8U structuring element."
                 ),
                 "concept": (
-                    "Dilation slides a structuring element (SE) over a binary image and outputs 255 whenever "
-                    "at least one pixel under the SE is 255. This expands object boundaries, bridges narrow gaps, "
-                    "and fills small interior dark holes."
+                    "Hit / Fit / Miss: Dilation uses the Hit rule — outputting 255 whenever at least one "
+                    "SE pixel matches foreground (Miss outputs 0 when zero pixels match). "
+                    "This expands object boundaries, bridges narrow gaps, and fills small interior dark holes."
                 ),
                 "formula": (
                     "Binary: B(y, x) = 255 if gray(y, x) > 128 else 0\n"
@@ -447,6 +507,99 @@ class DilationPage(_MorphologyBasePage):
             },
             image_state=image_state,
             parent=parent,
+        )
+
+
+# ============================================================
+# PIXELLAB GUI TOOL: MORPHOLOGICAL OPENING (W11)
+# SEARCH TAG: PX:GUI:MORPHOLOGY:OPENING
+# CONNECTED OPERATION: PX:MORPHOLOGY:OPENING
+# ============================================================
+class OpeningPage(_MorphologyBasePage):
+    """Morphological Opening: (A ⊖ B) ⊕ B."""
+
+    def __init__(self, image_state: ImageState, parent: QWidget | None = None) -> None:
+        super().__init__(
+            tool_id="opening",
+            title="Morphological Opening",
+            subtitle="Erode then dilate: (A ⊖ B) ⊕ B removes small foreground specks while preserving object size.",
+            module=opening,
+            processed_title="Opened Output",
+            academic_info={
+                "overview": "Applies Erosion followed by Dilation using the same configurable Structuring Element and anchor.",
+                "concept": (
+                    "Fit: SE matches all pixels -> Erosion keeps pixel. Hit: SE matches at least one pixel -> Dilation sets pixel. "
+                    "Miss: no match. Opening eliminates small bright noise/protrusions without shrinking larger objects."
+                ),
+                "formula": "A ○ B = (A ⊖ B) ⊕ B",
+                "parameters": "Mode = Binary (T=128), SE = 9×9 rect, Anchor = Center (-1, -1)",
+                "output": "Cleaned binary/grayscale image with small isolated specks removed.",
+            },
+            image_state=image_state,
+            parent=parent,
+            source_file="Lecture W11 (pp. 4–5)",
+        )
+
+
+# ============================================================
+# PIXELLAB GUI TOOL: MORPHOLOGICAL CLOSING (W11)
+# SEARCH TAG: PX:GUI:MORPHOLOGY:CLOSING
+# CONNECTED OPERATION: PX:MORPHOLOGY:CLOSING
+# ============================================================
+class ClosingPage(_MorphologyBasePage):
+    """Morphological Closing: (A ⊕ B) ⊖ B."""
+
+    def __init__(self, image_state: ImageState, parent: QWidget | None = None) -> None:
+        super().__init__(
+            tool_id="closing",
+            title="Morphological Closing",
+            subtitle="Dilate then erode: (A ⊕ B) ⊖ B fills small dark holes and narrow gaps while preserving object size.",
+            module=closing,
+            processed_title="Closed Output",
+            academic_info={
+                "overview": "Applies Dilation followed by Erosion using the same configurable Structuring Element and anchor.",
+                "concept": (
+                    "Fit / Hit / Miss rules: Dilation bridges narrow breaks and fills interior holes (Hit), "
+                    "then Erosion restores outer object boundaries (Fit)."
+                ),
+                "formula": "A ● B = (A ⊕ B) ⊖ B",
+                "parameters": "Mode = Binary (T=128), SE = 9×9 rect, Anchor = Center (-1, -1)",
+                "output": "Smoothed binary/grayscale objects with small interior holes and gaps filled.",
+            },
+            image_state=image_state,
+            parent=parent,
+            source_file="Lecture W11 (pp. 4–5)",
+        )
+
+
+# ============================================================
+# PIXELLAB GUI TOOL: MORPHOLOGICAL GRADIENT (W11)
+# SEARCH TAG: PX:GUI:MORPHOLOGY:GRADIENT
+# CONNECTED OPERATION: PX:MORPHOLOGY:GRADIENT
+# ============================================================
+class MorphologicalGradientPage(_MorphologyBasePage):
+    """Morphological Gradient: (A ⊕ B) - (A ⊖ B)."""
+
+    def __init__(self, image_state: ImageState, parent: QWidget | None = None) -> None:
+        super().__init__(
+            tool_id="morphological_gradient",
+            title="Morphological Gradient",
+            subtitle="Extract morphological boundaries via (A ⊕ B) − (A ⊖ B) with configurable SE and anchor.",
+            module=morphological_gradient,
+            processed_title="Morphological Gradient",
+            academic_info={
+                "overview": "Subtracts the eroded image from the dilated image to highlight sharp intensity transitions and object boundaries.",
+                "concept": (
+                    "Dilation expands object boundaries outward (Hit); Erosion shrinks them inward (Fit). "
+                    "Their difference isolates a clean boundary band whose thickness is controlled by SE size."
+                ),
+                "formula": "G = (A ⊕ B) − (A ⊖ B)",
+                "parameters": "Mode = Binary (T=128), SE = 9×9 rect, Anchor = Center (-1, -1)",
+                "output": "Boundary/edge contour map highlighting object outlines.",
+            },
+            image_state=image_state,
+            parent=parent,
+            source_file="Lecture W11 (pp. 4–5)",
         )
 
 
@@ -472,9 +625,9 @@ class ErosionPage(_MorphologyBasePage):
                     "cv2.erode using a 9×9 all-ones CV_8U structuring element (separate src2.jpg reference)."
                 ),
                 "concept": (
-                    "Erosion slides a structuring element (SE) over a binary image and outputs 255 only when "
-                    "every pixel covered by the SE is 255. This strips boundary pixels, removes isolated bright "
-                    "specks smaller than the SE, and breaks thin bridges."
+                    "Fit / Hit / Miss: Erosion uses the Fit rule — outputting 255 only when every SE pixel "
+                    "matches foreground (otherwise Miss/partial match outputs 0). "
+                    "This strips boundary pixels, removes isolated bright specks smaller than the SE, and breaks thin bridges."
                 ),
                 "formula": (
                     "Binary: B(y, x) = 255 if gray(y, x) > 128 else 0\n"
@@ -486,4 +639,97 @@ class ErosionPage(_MorphologyBasePage):
             },
             image_state=image_state,
             parent=parent,
+        )
+
+
+# ============================================================
+# PIXELLAB GUI TOOL: MORPHOLOGICAL OPENING (W11)
+# SEARCH TAG: PX:GUI:MORPHOLOGY:OPENING
+# CONNECTED OPERATION: PX:MORPHOLOGY:OPENING
+# ============================================================
+class OpeningPage(_MorphologyBasePage):
+    """Morphological Opening: (A ⊖ B) ⊕ B."""
+
+    def __init__(self, image_state: ImageState, parent: QWidget | None = None) -> None:
+        super().__init__(
+            tool_id="opening",
+            title="Morphological Opening",
+            subtitle="Erode then dilate: (A ⊖ B) ⊕ B removes small foreground specks while preserving object size.",
+            module=opening,
+            processed_title="Opened Output",
+            academic_info={
+                "overview": "Applies Erosion followed by Dilation using the same configurable Structuring Element and anchor.",
+                "concept": (
+                    "Fit: SE matches all pixels -> Erosion keeps pixel. Hit: SE matches at least one pixel -> Dilation sets pixel. "
+                    "Miss: no match. Opening eliminates small bright noise/protrusions without shrinking larger objects."
+                ),
+                "formula": "A ○ B = (A ⊖ B) ⊕ B",
+                "parameters": "Mode = Binary (T=128), SE = 9×9 rect, Anchor = Center (-1, -1)",
+                "output": "Cleaned binary/grayscale image with small isolated specks removed.",
+            },
+            image_state=image_state,
+            parent=parent,
+            source_file="Lecture W11 (pp. 4–5)",
+        )
+
+
+# ============================================================
+# PIXELLAB GUI TOOL: MORPHOLOGICAL CLOSING (W11)
+# SEARCH TAG: PX:GUI:MORPHOLOGY:CLOSING
+# CONNECTED OPERATION: PX:MORPHOLOGY:CLOSING
+# ============================================================
+class ClosingPage(_MorphologyBasePage):
+    """Morphological Closing: (A ⊕ B) ⊖ B."""
+
+    def __init__(self, image_state: ImageState, parent: QWidget | None = None) -> None:
+        super().__init__(
+            tool_id="closing",
+            title="Morphological Closing",
+            subtitle="Dilate then erode: (A ⊕ B) ⊖ B fills small dark holes and narrow gaps while preserving object size.",
+            module=closing,
+            processed_title="Closed Output",
+            academic_info={
+                "overview": "Applies Dilation followed by Erosion using the same configurable Structuring Element and anchor.",
+                "concept": (
+                    "Fit / Hit / Miss rules: Dilation bridges narrow breaks and fills interior holes (Hit), "
+                    "then Erosion restores outer object boundaries (Fit)."
+                ),
+                "formula": "A ● B = (A ⊕ B) ⊖ B",
+                "parameters": "Mode = Binary (T=128), SE = 9×9 rect, Anchor = Center (-1, -1)",
+                "output": "Smoothed binary/grayscale objects with small interior holes and gaps filled.",
+            },
+            image_state=image_state,
+            parent=parent,
+            source_file="Lecture W11 (pp. 4–5)",
+        )
+
+
+# ============================================================
+# PIXELLAB GUI TOOL: MORPHOLOGICAL GRADIENT (W11)
+# SEARCH TAG: PX:GUI:MORPHOLOGY:GRADIENT
+# CONNECTED OPERATION: PX:MORPHOLOGY:GRADIENT
+# ============================================================
+class MorphologicalGradientPage(_MorphologyBasePage):
+    """Morphological Gradient: (A ⊕ B) - (A ⊖ B)."""
+
+    def __init__(self, image_state: ImageState, parent: QWidget | None = None) -> None:
+        super().__init__(
+            tool_id="morphological_gradient",
+            title="Morphological Gradient",
+            subtitle="Extract morphological boundaries via (A ⊕ B) − (A ⊖ B) with configurable SE and anchor.",
+            module=morphological_gradient,
+            processed_title="Morphological Gradient",
+            academic_info={
+                "overview": "Subtracts the eroded image from the dilated image to highlight sharp intensity transitions and object boundaries.",
+                "concept": (
+                    "Dilation expands object boundaries outward (Hit); Erosion shrinks them inward (Fit). "
+                    "Their difference isolates a clean boundary band whose thickness is controlled by SE size."
+                ),
+                "formula": "G = (A ⊕ B) − (A ⊖ B)",
+                "parameters": "Mode = Binary (T=128), SE = 9×9 rect, Anchor = Center (-1, -1)",
+                "output": "Boundary/edge contour map highlighting object outlines.",
+            },
+            image_state=image_state,
+            parent=parent,
+            source_file="Lecture W11 (pp. 4–5)",
         )

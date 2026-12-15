@@ -48,7 +48,7 @@ def _make_sample_bgr() -> np.ndarray:
 def test_all_categories_and_tools_registered(qt_app: QApplication) -> None:
     window = MainWindow()
     assert len(CATEGORIES) == 9
-    assert len(window.tool_ids) == 33
+    assert len(window.tool_ids) == 42
     assert any(cat.key == "frequency_domain" and cat.title == "Frequency Domain" for cat in CATEGORIES)
     assert any(cat.key == "morphology" and cat.title == "Morphological Operations" for cat in CATEGORIES)
     assert any(cat.key == "segmentation" and cat.title == "Segmentation" for cat in CATEGORIES)

@@ -62,7 +62,7 @@ def test_anpr_gui_isolation_navigation_manual_edit_and_responsive_layouts(
 
     # Toolbox invariants remain completely intact
     assert len(CATEGORIES) == 9
-    assert len(window.tool_ids) == 33
+    assert len(window.tool_ids) == 42
     assert "plate_recognition" not in window.tool_ids
     assert "plate_recognition" in window._nav_buttons
 

@@ -21,6 +21,12 @@ import cv2
 import numpy as np
 
 from core.validation import ensure_grayscale, validate_image
+from operations.smoothing.border_handling import (
+    BORDER_IGNORE,
+    BORDER_NULL,
+    BORDER_REFLECTION,
+    validate_border_mode,
+)
 
 StatKind = Literal["min", "median", "max"]
 DEFAULT_KSIZE: int = 3
@@ -101,13 +107,33 @@ def _filter_channel_border_preserving(
     raise ValueError(f"Unsupported order statistic '{stat}'. Expected 'min', 'median', or 'max'.")
 
 
+def _filter_channel_with_border(
+    channel: np.ndarray,
+    stat: StatKind,
+    ksize: int,
+    border_mode: str = BORDER_IGNORE,
+) -> np.ndarray:
+    """Apply Min/Median/Max on a 2D array with selectable border handling."""
+    mode = validate_border_mode(border_mode)
+    if mode == BORDER_IGNORE:
+        return _filter_channel_border_preserving(channel, stat, ksize)
+
+    offset = ksize // 2
+    cv_border = cv2.BORDER_REFLECT_101 if mode == BORDER_REFLECTION else cv2.BORDER_CONSTANT
+    padded = cv2.copyMakeBorder(channel, offset, offset, offset, offset, cv_border, value=0)
+    filtered_padded = _filter_channel_border_preserving(padded, stat, ksize)
+    rows, cols = channel.shape
+    return filtered_padded[offset : offset + rows, offset : offset + cols].copy()
+
+
 def apply_order_statistic(
     image: np.ndarray,
     stat: StatKind,
     ksize: int = DEFAULT_KSIZE,
     preserve_color: bool = False,
+    border_mode: str = BORDER_IGNORE,
 ) -> np.ndarray:
-    """Apply a border-preserving order-statistic filter (``min``, ``median``, or ``max``).
+    """Apply an order-statistic filter (``min``, ``median``, or ``max``) with selectable border handling.
 
     Args:
         image: Input 2D grayscale or 3D BGR/BGRA array.
@@ -115,23 +141,25 @@ def apply_order_statistic(
         ksize: Odd square window size >= 3 (default ``3``).
         preserve_color: When ``False`` (Academic default), converts BGR/BGRA to 2D grayscale first.
             When ``True`` (Extended Color Mode), filters BGR channels independently and preserves alpha.
+        border_mode: ``"ignore"`` (default, preserves borders), ``"reflection"``, or ``"null"`` (zero padding).
 
     Returns:
-        Filtered image array with border pixels unchanged and interior equal to ``sorted_window``.
+        Filtered image array.
     """
-    # STEP 1: Validate source image and odd window size without mutating input.
+    # STEP 1: Validate source image, odd window size, and border mode without mutating input.
     validate_image(image)
     k = validate_ksize(ksize)
+    mode = validate_border_mode(border_mode)
 
     # STEP 2: Academic default operates on single-channel grayscale.
     if not preserve_color or image.ndim == 2:
         gray = ensure_grayscale(image)
-        return _filter_channel_border_preserving(gray, stat, k)
+        return _filter_channel_with_border(gray, stat, k, border_mode=mode)
 
     # STEP 3: Extended Color Mode filters BGR channels independently and keeps alpha untouched.
     out = image.copy()
     for ch in range(3):
-        out[:, :, ch] = _filter_channel_border_preserving(image[:, :, ch], stat, k)
+        out[:, :, ch] = _filter_channel_with_border(image[:, :, ch], stat, k, border_mode=mode)
     return out
 
 

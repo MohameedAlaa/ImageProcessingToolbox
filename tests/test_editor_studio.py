@@ -40,17 +40,27 @@ from editor import (
     search_editor_operations,
 )
 from editor.operation_adapter import DFTCacheSlot
-from operations.basics import grayscale_conversion, image_info, min_max_intensity
+from operations.basics import (
+    connectivity_analysis,
+    grayscale_conversion,
+    image_info,
+    min_max_intensity,
+)
 from operations.edges import (
     combined_edges,
     diagonal_edge,
     laplacian,
+    sobel_gradient_pipeline,
     sobel_horizontal,
     sobel_vertical,
 )
 from operations.frequency_domain import ideal_low_pass
 from operations.geometry import flipping, rotation, scaling, skewing, translation
-from operations.histogram import histogram_calculation, histogram_equalization
+from operations.histogram import (
+    contrast_stretching,
+    histogram_calculation,
+    histogram_equalization,
+)
 from operations.intensity import (
     bit_plane_slicing,
     gray_level_slicing,
@@ -58,8 +68,20 @@ from operations.intensity import (
     negative,
     power_gamma,
 )
-from operations.morphology import dilation, erosion
-from operations.segmentation import log_segmentation, threshold_segmentation
+from operations.morphology import (
+    closing,
+    dilation,
+    erosion,
+    morphological_gradient,
+    opening,
+)
+from operations.segmentation import (
+    huffman_compression,
+    iterative_thresholding,
+    log_segmentation,
+    region_growing,
+    threshold_segmentation,
+)
 from operations.smoothing import (
     circular_filter,
     cone_filter,
@@ -112,7 +134,7 @@ def test_editor_navigation_upload_and_complete_state_isolation(
     qt_app.processEvents()
 
     # Toolbox still exposes all 9 categories and 33 tools separately while Editor keeps its 25 ops
-    assert len(window.tool_ids) == 33
+    assert len(window.tool_ids) == 42
     assert "editor_studio" in window._nav_buttons
 
     # Navigate to Editor Studio -> load BGRA PNG independently
@@ -233,6 +255,24 @@ def test_editor_25_operations_exact_equivalence_with_toolbox(tool_id: str) -> No
         elif tool_id == "ideal_low_pass_dft":
             tb = ideal_low_pass.apply(img, cutoff_radius=30, preserve_color=True)
             assert np.array_equal(ed_res.output_image, tb.processed_image)
+        elif tool_id == "connectivity_analysis":
+            assert np.array_equal(ed_res.output_image, connectivity_analysis.apply_detailed(img)["output_image"])
+        elif tool_id == "contrast_stretching":
+            assert np.array_equal(ed_res.output_image, contrast_stretching.apply_detailed(img)["output_image"])
+        elif tool_id == "sobel_gradient_pipeline":
+            assert np.array_equal(ed_res.output_image, sobel_gradient_pipeline.apply_detailed(img)["output_image"])
+        elif tool_id == "opening":
+            assert np.array_equal(ed_res.output_image, opening.apply_detailed(img)["output_image"])
+        elif tool_id == "closing":
+            assert np.array_equal(ed_res.output_image, closing.apply_detailed(img)["output_image"])
+        elif tool_id == "morphological_gradient":
+            assert np.array_equal(ed_res.output_image, morphological_gradient.apply_detailed(img)["output_image"])
+        elif tool_id == "iterative_thresholding":
+            assert np.array_equal(ed_res.output_image, iterative_thresholding.apply_detailed(img)["output_image"])
+        elif tool_id == "region_growing":
+            assert np.array_equal(ed_res.output_image, region_growing.apply_detailed(img, seed_x=0, seed_y=0)["output_image"])
+        elif tool_id == "huffman_compression":
+            assert np.array_equal(ed_res.output_image, huffman_compression.apply_detailed(img)["output_image"])
 
 
 def test_editor_transforms_crop_adjustments_and_canvas_coordinate_mapping(
@@ -677,7 +717,7 @@ def test_editor_exhaustive_controls_contextual_workflow_history_and_export(
     assert ed.document.history_count == 7
 
     # 7. Left-Sidebar Classic Processing Selection (full Dashboard page), Cancel & Apply
-    assert len(search_editor_operations("sobel")) == 4
+    assert len(search_editor_operations("sobel")) == 5
     window.sidebar_search_input.setText("clahe")
     qt_app.processEvents()
     assert [tid for tid, b in window._editor_op_buttons.items() if not b.isHidden()] == ["histogram_equalization"]

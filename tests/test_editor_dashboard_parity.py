@@ -62,13 +62,13 @@ ALL_33_TOOL_IDS: tuple[str, ...] = tuple(
 def test_editor_sidebar_and_adapter_match_all_33_dashboard_operations(
     qt_app: QApplication,
 ) -> None:
-    assert len(ALL_33_TOOL_IDS) == 33
-    assert len(EDITOR_OPERATIONS) == 33
+    assert len(ALL_33_TOOL_IDS) == 42
+    assert len(EDITOR_OPERATIONS) == 42
     assert set(EDITOR_OPERATIONS.keys()) == set(ALL_33_TOOL_IDS)
     assert tuple(g.key for g in EDITOR_DASHBOARD_CATEGORIES) == tuple(c.key for c in CATEGORIES)
-    assert [len(g.tool_ids) for g in EDITOR_DASHBOARD_CATEGORIES] == [3, 5, 2, 5, 8, 5, 1, 2, 2]
+    assert [len(g.tool_ids) for g in EDITOR_DASHBOARD_CATEGORIES] == [4, 5, 3, 5, 8, 6, 1, 5, 5]
     grouped = list_operations_by_dashboard_category()
-    assert [len(ops) for _, ops in grouped] == [3, 5, 2, 5, 8, 5, 1, 2, 2]
+    assert [len(ops) for _, ops in grouped] == [4, 5, 3, 5, 8, 6, 1, 5, 5]
 
     window = MainWindow()
     window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)

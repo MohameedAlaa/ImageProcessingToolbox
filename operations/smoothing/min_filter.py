@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from operations.smoothing.border_handling import BORDER_IGNORE
 from operations.smoothing.order_statistics import (
     DEFAULT_KSIZE,
     SUPPORTED_KSIZES,
@@ -25,6 +26,7 @@ def apply(
     image: np.ndarray,
     ksize: int = DEFAULT_KSIZE,
     preserve_color: bool = False,
+    border_mode: str = BORDER_IGNORE,
 ) -> np.ndarray:
     """Apply the Min filter (selects ``sorted_window(img, r, c, offset)[0]``).
 
@@ -33,8 +35,15 @@ def apply(
         ksize: Odd window size >= 3 (Academic default ``3``).
         preserve_color: When ``False`` (Academic default), converts color images to grayscale first.
             When ``True`` (Extended Color Mode), filters BGR channels independently and preserves alpha.
+        border_mode: ``"ignore"`` (default), ``"reflection"``, or ``"null"`` (zero padding).
 
     Returns:
-        Border-preserving image where every interior pixel holds the local window minimum.
+        Filtered image where every interior pixel holds the local window minimum.
     """
-    return apply_order_statistic(image, stat="min", ksize=ksize, preserve_color=preserve_color)
+    return apply_order_statistic(
+        image,
+        stat="min",
+        ksize=ksize,
+        preserve_color=preserve_color,
+        border_mode=border_mode,
+    )

@@ -77,9 +77,11 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
             "image_info",
             "grayscale_conversion",
             "min_max_intensity",
+            "connectivity_analysis",
             "rotation",
             "histogram_calculation",
             "histogram_equalization",
+            "contrast_stretching",
             "negative",
             "logarithmic",
             "power_gamma",
@@ -95,10 +97,17 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
             "max_filter",
             "sobel_horizontal",
             "combined_edges",
+            "sobel_gradient_pipeline",
             "dilation",
             "erosion",
+            "opening",
+            "closing",
+            "morphological_gradient",
             "log_segmentation",
             "threshold_segmentation",
+            "iterative_thresholding",
+            "region_growing",
+            "huffman_compression",
         ]
 
         results: dict[str, dict[str, object]] = {}
@@ -172,6 +181,19 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
                 thr_res is not None
                 and thr_res.ndim == 2
                 and set(np.unique(thr_res)).issubset({0, 255})
+            ),
+        }
+
+        from operations.segmentation import huffman_compression
+        from operations.histogram import contrast_stretching
+
+        h_ex = huffman_compression.run_lecture_huffman_example()
+        cs_tf = contrast_stretching.compute_transfer_function(3, 5, 2, 6, 8)
+        results["lecture_presets_frozen"] = {
+            "ok": bool(
+                abs(h_ex["l_avg"] - 2.2) < 1e-6
+                and h_ex["metrics"]["rmse"] == 0.0
+                and cs_tf["lut"].tolist() == [0, 1, 1, 2, 4, 6, 7, 7]
             ),
         }
 
@@ -364,7 +386,7 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
         # Verify refined Editor Studio controls (search, vibrance/tint, crop aspect, history jump, export)
         from editor.operation_adapter import search_editor_operations
 
-        ed_search_ok = len(search_editor_operations("sobel")) == 4
+        ed_search_ok = len(search_editor_operations("sobel")) == 5
         ed_page.tool_rail_buttons["crop"].click()
         ed_page.crop_aspect_combo.setCurrentIndex(ed_page.crop_aspect_combo.findData("1:1"))
         ed_crop_sq = ed_page.canvas.get_crop_rect()
@@ -523,7 +545,7 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
             models_ok and stable_seed_ok and resample_ok and apply_exact_ok and noise_undo_ok and noise_sel_alpha_ok
         )
 
-        # Unified LEFT Sidebar Classic Processing (9 Dashboard categories, all 33 operations with full parity)
+        # Unified LEFT Sidebar Classic Processing (9 Dashboard categories, all 42 operations with full parity)
         from editor.operation_adapter import (
             EDITOR_DASHBOARD_CATEGORIES,
             list_operations_by_dashboard_category,
@@ -534,8 +556,8 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
         editor_sidebar_categories_verified = bool(
             tuple(window._editor_cat_headers.keys()) == tuple(c.key for c in CATEGORIES)
             and tuple(g.title for g, _ in sidebar_grouped) == tuple(c.title for c in CATEGORIES)
-            and [len(ops) for _, ops in sidebar_grouped] == [3, 5, 2, 5, 8, 5, 1, 2, 2]
-            and len(window._editor_op_buttons) == 33
+            and [len(ops) for _, ops in sidebar_grouped] == [4, 5, 3, 5, 8, 6, 1, 5, 5]
+            and len(window._editor_op_buttons) == 42
         )
         editor_duplicate_navigation_removed = bool(
             "ops" not in window._editor_nav_buttons
@@ -544,9 +566,9 @@ def _run_opt_in_self_test(app: QApplication, window: MainWindow, report_path: st
             and hasattr(ed_page, "btn_flip_both")
         )
         editor_ops_mapping_verified = bool(
-            len(EDITOR_OPERATIONS) == 33
+            len(EDITOR_OPERATIONS) == 42
             and len(EDITOR_DASHBOARD_CATEGORIES) == 9
-            and [len(g.tool_ids) for g in EDITOR_DASHBOARD_CATEGORIES] == [3, 5, 2, 5, 8, 5, 1, 2, 2]
+            and [len(g.tool_ids) for g in EDITOR_DASHBOARD_CATEGORIES] == [4, 5, 3, 5, 8, 6, 1, 5, 5]
         )
 
         window.navigate_to("editor_studio")

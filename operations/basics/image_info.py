@@ -18,7 +18,7 @@ from typing import Any
 
 import numpy as np
 
-from core.validation import validate_image
+from core.validation import ensure_grayscale, validate_image
 
 
 def _format_pixel_value(image: np.ndarray, row: int, col: int) -> int | dict[str, int]:
@@ -95,6 +95,10 @@ def apply(image: np.ndarray, row: int = 0, col: int = 0) -> dict[str, Any]:
         "float64": ("CV_64F", 6),
     }
     depth_label, depth_code = cv_depth_labels.get(str(image.dtype), ("unknown", -1))
+    gray_for_range = ensure_grayscale(image)
+    intensity_min = int(np.min(gray_for_range))
+    intensity_max = int(np.max(gray_for_range))
+    dynamic_range = int(intensity_max - intensity_min)
     return {
         "size_bytes": int(image.nbytes),
         "opencv_depth": depth_code,
@@ -108,6 +112,10 @@ def apply(image: np.ndarray, row: int = 0, col: int = 0) -> dict[str, Any]:
         "dtype": str(image.dtype),
         "bit_depth": int(image.dtype.itemsize * 8),
         "color_space": color_space,
+        "intensity_min": intensity_min,
+        "intensity_max": intensity_max,
+        "intensity_range": (intensity_min, intensity_max),
+        "dynamic_range": dynamic_range,
         "pixel_coords": (row_idx, col_idx),
         "pixel_at_origin": _format_pixel_value(image, 0, 0),
         "pixel_value": _format_pixel_value(image, row_idx, col_idx),

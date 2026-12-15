@@ -16,17 +16,27 @@ import numpy as np
 from core.capabilities import ToolCapability, get_tool_capability
 from core.validation import validate_image
 from editor.selection import SelectionState, build_selection_mask, composite_with_mask
-from operations.basics import grayscale_conversion, image_info, min_max_intensity
+from operations.basics import (
+    connectivity_analysis,
+    grayscale_conversion,
+    image_info,
+    min_max_intensity,
+)
 from operations.edges import (
     combined_edges,
     diagonal_edge,
     laplacian,
+    sobel_gradient_pipeline,
     sobel_horizontal,
     sobel_vertical,
 )
 from operations.frequency_domain import ideal_low_pass
 from operations.geometry import flipping, rotation, scaling, skewing, translation
-from operations.histogram import histogram_calculation, histogram_equalization
+from operations.histogram import (
+    contrast_stretching,
+    histogram_calculation,
+    histogram_equalization,
+)
 from operations.intensity import (
     bit_plane_slicing,
     gray_level_slicing,
@@ -34,9 +44,23 @@ from operations.intensity import (
     negative,
     power_gamma,
 )
-from operations.morphology import dilation, erosion, structuring_element
-from operations.segmentation import log_segmentation, threshold_segmentation
+from operations.morphology import (
+    closing,
+    dilation,
+    erosion,
+    morphological_gradient,
+    opening,
+    structuring_element,
+)
+from operations.segmentation import (
+    huffman_compression,
+    iterative_thresholding,
+    log_segmentation,
+    region_growing,
+    threshold_segmentation,
+)
 from operations.smoothing import (
+    border_handling,
     circular_filter,
     cone_filter,
     gaussian_filter,
@@ -138,8 +162,8 @@ EDITOR_DASHBOARD_CATEGORIES: tuple[EditorCategoryGroupSpec, ...] = (
         key="basics",
         title="Image Basics",
         icon="basics",
-        description="Inspect dimensions, pixel telemetry, luminance conversion, and global bounds.",
-        tool_ids=("image_info", "grayscale_conversion", "min_max_intensity"),
+        description="Inspect dimensions, pixel telemetry, luminance conversion, global bounds, and W4 connectivity/CCL.",
+        tool_ids=("image_info", "grayscale_conversion", "min_max_intensity", "connectivity_analysis"),
     ),
     EditorCategoryGroupSpec(
         key="geometry",
@@ -152,8 +176,8 @@ EDITOR_DASHBOARD_CATEGORIES: tuple[EditorCategoryGroupSpec, ...] = (
         key="histogram",
         title="Histogram Processing",
         icon="histogram",
-        description="Intensity histograms and contrast equalization via Global CDF or YCrCb CLAHE.",
-        tool_ids=("histogram_calculation", "histogram_equalization"),
+        description="Intensity histograms, contrast equalization (CDF/CLAHE), and piecewise-linear contrast stretching.",
+        tool_ids=("histogram_calculation", "histogram_equalization", "contrast_stretching"),
     ),
     EditorCategoryGroupSpec(
         key="intensity",
@@ -182,8 +206,15 @@ EDITOR_DASHBOARD_CATEGORIES: tuple[EditorCategoryGroupSpec, ...] = (
         key="edges",
         title="Edge Detection",
         icon="edges",
-        description="First and second derivative spatial operators for directional and combined edges.",
-        tool_ids=("laplacian", "sobel_horizontal", "sobel_vertical", "diagonal_edge", "combined_edges"),
+        description="First and second derivative spatial operators plus the 6-stage Sobel gradient pipeline.",
+        tool_ids=(
+            "laplacian",
+            "sobel_horizontal",
+            "sobel_vertical",
+            "diagonal_edge",
+            "combined_edges",
+            "sobel_gradient_pipeline",
+        ),
     ),
     EditorCategoryGroupSpec(
         key="frequency_domain",
@@ -196,15 +227,21 @@ EDITOR_DASHBOARD_CATEGORIES: tuple[EditorCategoryGroupSpec, ...] = (
         key="morphology",
         title="Morphological Operations",
         icon="morphology",
-        description="Threshold to binary (T=128) and expand or shrink structures via 9×9 structuring elements.",
-        tool_ids=("dilation", "erosion"),
+        description="Dilation, Erosion, Opening, Closing, and Morphological Gradient with configurable SE & anchor.",
+        tool_ids=("dilation", "erosion", "opening", "closing", "morphological_gradient"),
     ),
     EditorCategoryGroupSpec(
         key="segmentation",
         title="Segmentation",
         icon="segmentation",
-        description="Isolate edge-based LoG boundaries (5×5 kernel) and global threshold masks (T=128).",
-        tool_ids=("log_segmentation", "threshold_segmentation"),
+        description="LoG edge, global/iterative thresholding, region growing, and Huffman compression workbench.",
+        tool_ids=(
+            "log_segmentation",
+            "threshold_segmentation",
+            "iterative_thresholding",
+            "region_growing",
+            "huffman_compression",
+        ),
     ),
 )
 
@@ -218,6 +255,49 @@ _EDGE_VIS_PARAM = ParamSpec(
         ("Signed Normalized (Min–Max)", "signed"),
     ),
     tooltip="Display |R| gradient magnitude or min-max signed response.",
+)
+
+_BORDER_MODE_CHOICES: tuple[tuple[str, str], ...] = (
+    ("Ignore (Preserve Border)", border_handling.BORDER_IGNORE),
+    ("Reflection (Mirror)", border_handling.BORDER_REFLECTION),
+    ("Null (Zero Padding)", border_handling.BORDER_NULL),
+)
+_BORDER_LINEAR_PARAM = ParamSpec(
+    name="border_mode",
+    label="Border Handling",
+    kind="choice",
+    default=border_handling.BORDER_REFLECTION,
+    choices=_BORDER_MODE_CHOICES,
+    tooltip="Lecture W8 border handling: Ignore, Reflection, or Null (zero padding).",
+)
+_BORDER_ORDER_PARAM = ParamSpec(
+    name="border_mode",
+    label="Border Handling",
+    kind="choice",
+    default=border_handling.BORDER_IGNORE,
+    choices=_BORDER_MODE_CHOICES,
+    tooltip="Lecture W8/W11 border handling: Ignore (default), Reflection, or Null.",
+)
+_MORPH_COMMON_PARAMS: tuple[ParamSpec, ...] = (
+    ParamSpec("threshold", "Binary Threshold", "int", structuring_element.DEFAULT_THRESHOLD, minimum=0, maximum=255, step=1),
+    ParamSpec("kernel_width", "SE Width", "int", structuring_element.DEFAULT_SE_WIDTH, minimum=1, maximum=31, step=2),
+    ParamSpec("kernel_height", "SE Height", "int", structuring_element.DEFAULT_SE_HEIGHT, minimum=1, maximum=31, step=2),
+    ParamSpec(
+        "shape",
+        "SE Shape",
+        "choice",
+        structuring_element.DEFAULT_SE_SHAPE,
+        choices=(("Rectangular", "rect"), ("Elliptical", "ellipse"), ("Cross", "cross")),
+    ),
+    ParamSpec("anchor_x", "Anchor X (-1=Center)", "int", -1, minimum=-1, maximum=30, step=1),
+    ParamSpec("anchor_y", "Anchor Y (-1=Center)", "int", -1, minimum=-1, maximum=30, step=1),
+    ParamSpec(
+        "mode",
+        "Pipeline Mode",
+        "choice",
+        structuring_element.MODE_BINARY,
+        choices=(("Academic Binary (THRESH_BINARY)", structuring_element.MODE_BINARY), ("Grayscale Morphology", "grayscale")),
+    ),
 )
 
 EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
@@ -282,6 +362,34 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
         summary="Find global darkest (min) and brightest (max) luminance intensities and their coordinates.",
         details="Converts color images to grayscale luminance and locates global min/max pixel values and coordinates.",
         keywords="min max extrema darkest brightest dynamic range scan",
+    ),
+    "connectivity_analysis": EditorOperationSpec(
+        tool_id="connectivity_analysis",
+        title="Connectivity & CCL (W4)",
+        category="Image Basics",
+        source_file="Lecture W4 & W5",
+        supports_full=True,
+        supports_selection=False,
+        selection_disabled_reason="Connected Component Labeling and m-path analysis require full-image topology.",
+        params=(
+            ParamSpec(
+                "connectivity",
+                "Connectivity",
+                "choice",
+                connectivity_analysis.DEFAULT_CONNECTIVITY,
+                choices=(("4-Connectivity (Default)", "4"), ("8-Connectivity", "8"), ("m-Connectivity", "m")),
+            ),
+            ParamSpec("v_min", "V Min Intensity", "int", connectivity_analysis.DEFAULT_V_MIN, minimum=0, maximum=255, step=1),
+            ParamSpec("v_max", "V Max Intensity", "int", connectivity_analysis.DEFAULT_V_MAX, minimum=0, maximum=255, step=1),
+            ParamSpec("p_row", "Point p Row", "int", 0, minimum=0, maximum=16383, step=1),
+            ParamSpec("p_col", "Point p Col", "int", 0, minimum=0, maximum=16383, step=1),
+            ParamSpec("q_row", "Point q Row", "int", 1, minimum=0, maximum=16383, step=1),
+            ParamSpec("q_col", "Point q Col", "int", 1, minimum=0, maximum=16383, step=1),
+            ParamSpec("compute_m_path", "Compute Shortest m-Path", "bool", False),
+        ),
+        summary="4/8/m-adjacency, Euclidean/City-Block/Chessboard distances, shortest m-path, and CCL.",
+        details="Lecture W4/W5 pixel relationships, strict m-adjacency, distances (De, D4, D8), shortest m-path, and Connected Component Labeling.",
+        keywords="connectivity adjacency 4 8 m-path distance euclidean city block chessboard ccl labeling w4 w5",
     ),
     # ---- B. Geometric Transformations (5 — full-image coordinate warps) ----
     "translation": EditorOperationSpec(
@@ -551,6 +659,25 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
         details="CLAHE (cv2.createCLAHE) or Classic global CDF (cv2.equalizeHist) on Y luminance (BGR) or 2D gray.",
         keywords="contrast stretch cdf equalizeHist clahe adaptive luminance ycrcb clip limit tile grid",
     ),
+    "contrast_stretching": EditorOperationSpec(
+        tool_id="contrast_stretching",
+        title="Contrast Stretching",
+        category="Histogram Processing",
+        source_file="Lecture W6",
+        supports_full=True,
+        supports_selection=True,
+        selection_disabled_reason="",
+        params=(
+            ParamSpec("levels", "Intensity Levels (L)", "int", contrast_stretching.DEFAULT_LEVELS, minimum=2, maximum=256, step=1),
+            ParamSpec("r1", "Breakpoint r1", "int", contrast_stretching.DEFAULT_R1, minimum=0, maximum=255, step=1),
+            ParamSpec("r2", "Breakpoint r2", "int", contrast_stretching.DEFAULT_R2, minimum=0, maximum=255, step=1),
+            ParamSpec("s1", "Target s1", "int", contrast_stretching.DEFAULT_S1, minimum=0, maximum=255, step=1),
+            ParamSpec("s2", "Target s2", "int", contrast_stretching.DEFAULT_S2, minimum=0, maximum=255, step=1),
+        ),
+        summary="Piecewise-linear contrast stretching with 3 slopes (α, β, γ), transfer curve, and histograms.",
+        details="Maps [0, r1], (r1, r2], (r2, L-1] linearly with zero-division guards. Lecture preset: L=8, r1=3, r2=5, s1=2, s2=6.",
+        keywords="contrast stretching piecewise linear r1 r2 s1 s2 slopes transfer function histogram w6",
+    ),
     # ---- D. Intensity Transformations (5) ----
     "negative": EditorOperationSpec(
         tool_id="negative",
@@ -669,9 +796,10 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
         supports_full=True,
         supports_selection=True,
         selection_disabled_reason="",
+        params=(_BORDER_LINEAR_PARAM,),
         summary="Uniform 3×3 box averaging blur preserving color channels natively.",
-        details="Kernel: 3×3 ones divided by 9 (float64) convolved via cv2.filter2D.",
-        keywords="blur box average 3x3 smoothing noise filter",
+        details="Kernel: 3×3 ones divided by 9 (float64) convolved with selectable border handling.",
+        keywords="blur box average 3x3 smoothing noise filter border ignore reflection null",
     ),
     "pyramidal_filter": EditorOperationSpec(
         tool_id="pyramidal_filter",
@@ -681,9 +809,10 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
         supports_full=True,
         supports_selection=True,
         selection_disabled_reason="",
+        params=(_BORDER_LINEAR_PARAM,),
         summary="Center-weighted 5×5 pyramidal smoothing reducing harsh box artifacts.",
         details="Kernel: 5×5 separable pyramid weights [1,2,3,2,1]^T * [1,2,3,2,1], sum/divisor = 81.",
-        keywords="blur pyramid 5x5 divisor 81 weighted smoothing",
+        keywords="blur pyramid 5x5 divisor 81 weighted smoothing border",
     ),
     "circular_filter": EditorOperationSpec(
         tool_id="circular_filter",
@@ -693,9 +822,10 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
         supports_full=True,
         supports_selection=True,
         selection_disabled_reason="",
+        params=(_BORDER_LINEAR_PARAM,),
         summary="Uniform 5×5 circular disk blur excluding the 4 outer corners.",
         details="Kernel: 5×5 binary disk mask with 21 unit weights (corners = 0), divisor = 21.",
-        keywords="blur disk circle 5x5 divisor 21 smoothing",
+        keywords="blur disk circle 5x5 divisor 21 smoothing border",
     ),
     "cone_filter": EditorOperationSpec(
         tool_id="cone_filter",
@@ -705,9 +835,10 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
         supports_full=True,
         supports_selection=True,
         selection_disabled_reason="",
+        params=(_BORDER_LINEAR_PARAM,),
         summary="Radially symmetric 5×5 cone smoothing peaking at center weight 5.",
         details="Kernel: 5×5 radial cone matrix (center 5, ring 2, cardinal tips 1), divisor = 25.",
-        keywords="blur radial cone 5x5 divisor 25 smoothing",
+        keywords="blur radial cone 5x5 divisor 25 smoothing border",
     ),
     "gaussian_filter": EditorOperationSpec(
         tool_id="gaussian_filter",
@@ -717,9 +848,10 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
         supports_full=True,
         supports_selection=True,
         selection_disabled_reason="",
+        params=(_BORDER_LINEAR_PARAM,),
         summary="Weighted 3×3 Gaussian smoothing filter preserving color channels (divisor 16).",
-        details="Kernel: [[1,2,1],[2,4,2],[1,2,1]] / 16 convolved via cv2.filter2D.",
-        keywords="gaussian blur 3x3 divisor 16 weighted smoothing lab 12",
+        details="Kernel: [[1,2,1],[2,4,2],[1,2,1]] / 16 convolved with selectable border handling.",
+        keywords="gaussian blur 3x3 divisor 16 weighted smoothing lab 12 border",
     ),
     "median_filter": EditorOperationSpec(
         tool_id="median_filter",
@@ -756,6 +888,7 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
                 False,
                 tooltip="Filter BGR channels independently when checked; grayscale academic default when unchecked.",
             ),
+            _BORDER_ORDER_PARAM,
         ),
         summary="Non-linear neighborhood median filter removing salt-and-pepper impulse noise.",
         details="Replaces interior pixels with local sorted-window median (Academic Manual 3×3 or OpenCV medianBlur).",
@@ -785,6 +918,7 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
                 False,
                 tooltip="Filter BGR channels independently when checked; grayscale default when unchecked.",
             ),
+            _BORDER_ORDER_PARAM,
         ),
         summary="Order-statistic minimum filter suppressing bright salt noise specks.",
         details="Selects sorted_window(img, r, c)[0] across interior pixels while preserving borders.",
@@ -814,6 +948,7 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
                 False,
                 tooltip="Filter BGR channels independently when checked; grayscale default when unchecked.",
             ),
+            _BORDER_ORDER_PARAM,
         ),
         summary="Order-statistic maximum filter suppressing dark pepper noise specks.",
         details="Selects sorted_window(img, r, c)[-1] across interior pixels while preserving borders.",
@@ -884,6 +1019,34 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
         details="Sums |Gy| + |Gx| + |GD| in CV_32F and normalizes to [0..255] uint8 edges.",
         keywords="gx gy gd gradient magnitude combined all directions edges",
     ),
+    "sobel_gradient_pipeline": EditorOperationSpec(
+        tool_id="sobel_gradient_pipeline",
+        title="Sobel Gradient Pipeline",
+        category="Edge Detection",
+        source_file="Lecture W9",
+        supports_full=True,
+        supports_selection=True,
+        selection_disabled_reason="",
+        params=(
+            ParamSpec("threshold", "Binary Threshold", "int", sobel_gradient_pipeline.DEFAULT_THRESHOLD, minimum=0, maximum=255, step=1),
+            ParamSpec(
+                "output_stage",
+                "Output Stage",
+                "choice",
+                "thresholded",
+                choices=(
+                    ("6. Thresholded Binary", "thresholded"),
+                    ("5. Normalized Magnitude", "normalized"),
+                    ("4. Gradient Magnitude", "magnitude"),
+                    ("2. Gx (Vertical Sobel)", "gx"),
+                    ("3. Gy (Horizontal Sobel)", "gy"),
+                ),
+            ),
+        ),
+        summary="Complete W9 6-stage Sobel pipeline: Original, Gx, Gy, sqrt(Gx²+Gy²), Normalized, Thresholded.",
+        details="Preserves signed float32 Gx and Gy before Euclidean magnitude sqrt(Gx^2 + Gy^2), normalization, and binary thresholding.",
+        keywords="sobel gradient pipeline gx gy magnitude sqrt normalized threshold binary w9 edges",
+    ),
     # ---- G. Frequency Domain (1) ----
     "ideal_low_pass_dft": EditorOperationSpec(
         tool_id="ideal_low_pass_dft",
@@ -917,7 +1080,7 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
         details="Even-padded optimal DFT -> quadrant swap -> mask H(u,v)=1 if D(u,v)<D0 else 0 -> IDFT + crop. Cached forward DFT speeds D0 changes.",
         keywords="dft frequency domain ideal circular low pass filter spectrum quadrant shift idft d0 cutoff ycrcb luminance",
     ),
-    # ---- H. Morphological Operations (2) ----
+    # ---- H. Morphological Operations (5) ----
     "dilation": EditorOperationSpec(
         tool_id="dilation",
         title="Dilation (9×9 SE)",
@@ -926,28 +1089,10 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
         supports_full=True,
         supports_selection=True,
         selection_disabled_reason="",
-        params=(
-            ParamSpec("threshold", "Binary Threshold", "int", structuring_element.DEFAULT_THRESHOLD, minimum=0, maximum=255, step=1),
-            ParamSpec("kernel_width", "SE Width", "int", structuring_element.DEFAULT_SE_WIDTH, minimum=1, maximum=31, step=2),
-            ParamSpec("kernel_height", "SE Height", "int", structuring_element.DEFAULT_SE_HEIGHT, minimum=1, maximum=31, step=2),
-            ParamSpec(
-                "shape",
-                "SE Shape",
-                "choice",
-                structuring_element.DEFAULT_SE_SHAPE,
-                choices=(("Rectangular", "rect"), ("Elliptical", "ellipse"), ("Cross", "cross")),
-            ),
-            ParamSpec(
-                "mode",
-                "Pipeline Mode",
-                "choice",
-                structuring_element.MODE_BINARY,
-                choices=(("Academic Binary (THRESH_BINARY)", structuring_element.MODE_BINARY), ("Grayscale Morphology", "grayscale")),
-            ),
-        ),
-        summary="Threshold to binary (T=128) and expand foreground structures using a 9×9 structuring element.",
-        details="Grayscale -> cv2.threshold(T=128) -> SE = ones(9, 9, CV_8U) -> cv2.dilate.",
-        keywords="morphology dilate dilation structuring element 9x9 binary threshold expand gap lab 17",
+        params=_MORPH_COMMON_PARAMS,
+        summary="Threshold to binary (T=128) and expand foreground structures using a configurable SE & anchor.",
+        details="Grayscale -> cv2.threshold(T=128) -> configurable SE & anchor -> cv2.dilate.",
+        keywords="morphology dilate dilation structuring element 9x9 binary threshold expand gap anchor fit hit miss lab 17 w11",
     ),
     "erosion": EditorOperationSpec(
         tool_id="erosion",
@@ -957,30 +1102,51 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
         supports_full=True,
         supports_selection=True,
         selection_disabled_reason="",
-        params=(
-            ParamSpec("threshold", "Binary Threshold", "int", structuring_element.DEFAULT_THRESHOLD, minimum=0, maximum=255, step=1),
-            ParamSpec("kernel_width", "SE Width", "int", structuring_element.DEFAULT_SE_WIDTH, minimum=1, maximum=31, step=2),
-            ParamSpec("kernel_height", "SE Height", "int", structuring_element.DEFAULT_SE_HEIGHT, minimum=1, maximum=31, step=2),
-            ParamSpec(
-                "shape",
-                "SE Shape",
-                "choice",
-                structuring_element.DEFAULT_SE_SHAPE,
-                choices=(("Rectangular", "rect"), ("Elliptical", "ellipse"), ("Cross", "cross")),
-            ),
-            ParamSpec(
-                "mode",
-                "Pipeline Mode",
-                "choice",
-                structuring_element.MODE_BINARY,
-                choices=(("Academic Binary (THRESH_BINARY)", structuring_element.MODE_BINARY), ("Grayscale Morphology", "grayscale")),
-            ),
-        ),
-        summary="Threshold to binary (T=128) and shrink foreground structures using a 9×9 structuring element.",
-        details="Grayscale -> cv2.threshold(T=128) -> SE = ones(9, 9, CV_8U) -> cv2.erode.",
-        keywords="morphology erode erosion structuring element 9x9 binary threshold shrink speck lab 16",
+        params=_MORPH_COMMON_PARAMS,
+        summary="Threshold to binary (T=128) and shrink foreground structures using a configurable SE & anchor.",
+        details="Grayscale -> cv2.threshold(T=128) -> configurable SE & anchor -> cv2.erode.",
+        keywords="morphology erode erosion structuring element 9x9 binary threshold shrink speck anchor fit hit miss lab 16 w11",
     ),
-    # ---- I. Segmentation (2) ----
+    "opening": EditorOperationSpec(
+        tool_id="opening",
+        title="Opening ((A ⊖ B) ⊕ B)",
+        category="Morphological Operations",
+        source_file="Lecture W11",
+        supports_full=True,
+        supports_selection=True,
+        selection_disabled_reason="",
+        params=_MORPH_COMMON_PARAMS,
+        summary="Morphological Opening (Erosion followed by Dilation) to remove small specks while preserving object size.",
+        details="Formula: A ○ B = (A ⊖ B) ⊕ B with configurable SE size, shape, and origin/anchor.",
+        keywords="morphology opening erode dilate noise removal structuring element anchor w11",
+    ),
+    "closing": EditorOperationSpec(
+        tool_id="closing",
+        title="Closing ((A ⊕ B) ⊖ B)",
+        category="Morphological Operations",
+        source_file="Lecture W11",
+        supports_full=True,
+        supports_selection=True,
+        selection_disabled_reason="",
+        params=_MORPH_COMMON_PARAMS,
+        summary="Morphological Closing (Dilation followed by Erosion) to fill small holes and narrow gaps.",
+        details="Formula: A ● B = (A ⊕ B) ⊖ B with configurable SE size, shape, and origin/anchor.",
+        keywords="morphology closing dilate erode fill holes structuring element anchor w11",
+    ),
+    "morphological_gradient": EditorOperationSpec(
+        tool_id="morphological_gradient",
+        title="Morphological Gradient",
+        category="Morphological Operations",
+        source_file="Lecture W11",
+        supports_full=True,
+        supports_selection=True,
+        selection_disabled_reason="",
+        params=_MORPH_COMMON_PARAMS,
+        summary="Extract object boundaries via (A ⊕ B) - (A ⊖ B) using a configurable structuring element & anchor.",
+        details="Formula: G = (A ⊕ B) - (A ⊖ B) with intermediate Dilated and Eroded stages.",
+        keywords="morphology gradient boundary edges dilation minus erosion structuring element anchor w11",
+    ),
+    # ---- I. Segmentation & Compression (5) ----
     "log_segmentation": EditorOperationSpec(
         tool_id="log_segmentation",
         title="LoG Edge-Based Segmentation",
@@ -1027,6 +1193,82 @@ EDITOR_OPERATIONS: dict[str, EditorOperationSpec] = {
         summary="Global binary segmentation using strict gray > T -> 255 else 0 (Lab 18 default T=128).",
         details="cv2.threshold(gray, T, 255, cv2.THRESH_BINARY) with foreground/background coverage stats.",
         keywords="segmentation threshold binary mask strict greater 128 100 foreground background lab 18",
+    ),
+    "iterative_thresholding": EditorOperationSpec(
+        tool_id="iterative_thresholding",
+        title="Iterative Thresholding",
+        category="Segmentation",
+        source_file="Lecture W12",
+        supports_full=True,
+        supports_selection=True,
+        selection_disabled_reason="",
+        params=(
+            ParamSpec("use_auto_init", "Auto Initial T (Image Mean)", "bool", True),
+            ParamSpec("initial_threshold", "Manual Initial T", "int", 128, minimum=0, maximum=255, step=1),
+            ParamSpec("delta_t", "Convergence ΔT", "float", iterative_thresholding.DEFAULT_DELTA_T, minimum=0.0, maximum=10.0, step=0.1, decimals=2),
+        ),
+        summary="Automatically converge global threshold T = 0.5*(μ1 + μ2) with full iteration history.",
+        details="Partitions pixels into G1 (> T) and G2 (<= T), updates T = 0.5*(μ1+μ2) until |T_new - T| <= ΔT.",
+        keywords="segmentation iterative global thresholding convergence group means g1 g2 w12",
+    ),
+    "region_growing": EditorOperationSpec(
+        tool_id="region_growing",
+        title="Region Growing",
+        category="Segmentation",
+        source_file="Lecture W12",
+        supports_full=True,
+        supports_selection=False,
+        selection_disabled_reason="Region Growing expands from a seed coordinate across full image connectivity.",
+        params=(
+            ParamSpec("seed_x", "Seed X (Col)", "int", 0, minimum=0, maximum=16383, step=1),
+            ParamSpec("seed_y", "Seed Y (Row)", "int", 0, minimum=0, maximum=16383, step=1),
+            ParamSpec("tolerance", "Tolerance (T)", "int", region_growing.DEFAULT_TOLERANCE, minimum=0, maximum=255, step=1),
+            ParamSpec(
+                "connectivity",
+                "Connectivity",
+                "choice",
+                region_growing.DEFAULT_CONNECTIVITY,
+                choices=(("4-Way (Lecture Default)", "4"), ("8-Way", "8")),
+            ),
+            ParamSpec(
+                "criterion",
+                "Similarity Rule",
+                "choice",
+                region_growing.CRITERION_SEED,
+                choices=(
+                    ("|candidate - seed| <= T (Default)", region_growing.CRITERION_SEED),
+                    ("|candidate - neighbor| <= T (W12 p.2)", region_growing.CRITERION_NEIGHBOR),
+                ),
+            ),
+        ),
+        summary="Grow connected region from (Seed X, Seed Y) using 4-way connectivity and intensity tolerance.",
+        details="Default rule: abs(candidate - seed_intensity) <= tolerance with 4-way connectivity.",
+        keywords="segmentation region growing seed tolerance 4-way connectivity mask w12",
+    ),
+    "huffman_compression": EditorOperationSpec(
+        tool_id="huffman_compression",
+        title="Huffman Compression",
+        category="Segmentation",
+        source_file="Lecture W12",
+        supports_full=True,
+        supports_selection=False,
+        selection_disabled_reason="Huffman bitstream encoding/decoding operates on the full image buffer.",
+        params=(
+            ParamSpec(
+                "mode",
+                "Compression Mode",
+                "choice",
+                huffman_compression.MODE_LOSSLESS_HUFFMAN,
+                choices=(
+                    ("Lossless Huffman (Exact W12)", huffman_compression.MODE_LOSSLESS_HUFFMAN),
+                    ("Educational Quantization Extension", huffman_compression.MODE_QUANTIZATION_EXT),
+                ),
+            ),
+            ParamSpec("quantization_step", "Quantization Step (Extension)", "int", 16, minimum=2, maximum=64, step=2),
+        ),
+        summary="Real deterministic Huffman encoder/decoder with serialized bitstream, CRC32, Lavg, CR, RMSE & PSNR.",
+        details="Exact lossless Huffman reconstruction (RMSE=0, PSNR=∞) plus optional clearly labeled Quantization Extension.",
+        keywords="compression huffman lossless bitstream codebook lavg cr rmse psnr quantization w12",
     ),
 }
 
@@ -1168,6 +1410,7 @@ def execute_editor_operation(
             "Dimensions": f"{info['width']} × {info['height']} px",
             "Channels": f"{info['channels']} ({info['color_space']})",
             "Data Type": f"{info['dtype']} ({info['bit_depth']}-bit)",
+            "Intensity Range": f"{info['intensity_min']} .. {info['intensity_max']} (Dynamic: {info['dynamic_range']})",
             "Pixel at (0, 0)": str(info["pixel_at_origin"]),
             f"Pixel at ({info['pixel_coords'][0]}, {info['pixel_coords'][1]})": str(info["pixel_value"]),
         }
@@ -1184,6 +1427,29 @@ def execute_editor_operation(
             "Origin Gray (0, 0)": str(stats["pixel_at_origin_gray"]),
         }
         extra = {k: v for k, v in stats.items() if k != "gray_image"}
+    elif tool_id == "connectivity_analysis":
+        det = connectivity_analysis.apply_detailed(
+            src_copy,
+            connectivity=str(p["connectivity"]),
+            v_min=int(p["v_min"]),
+            v_max=int(p["v_max"]),
+            p_row=int(p["p_row"]),
+            p_col=int(p["p_col"]),
+            q_row=int(p["q_row"]),
+            q_col=int(p["q_col"]),
+            compute_m_path=bool(p["compute_m_path"]),
+        )
+        raw_out = det["output_image"]
+        d = det["distances"]
+        diagnostics = {
+            "Connectivity": f"{det['connectivity']}-connectivity",
+            "Components (CCL)": str(det["num_components"]),
+            "Distances (De / D4 / D8)": f"{d['euclidean']:.2f} / {d['city_block']:.0f} / {d['chessboard']:.0f}",
+            "Shortest m-Path": str(det["m_path"]["status"])
+            if not det["m_path"]["possible"]
+            else f"Length {det['m_path']['length']}",
+        }
+        extra = dict(det)
     elif tool_id == "translation":
         raw_out = translation.apply(src_copy, tx=float(p["tx"]), ty=float(p["ty"]))
         diagnostics = {"Translation": f"Tx={float(p['tx']):.1f} px, Ty={float(p['ty']):.1f} px"}
@@ -1235,6 +1501,22 @@ def execute_editor_operation(
             "Contrast Std Dev": f"{m['std_before']:.1f} -> {m['std_after']:.1f}",
         }
         extra = {"metrics": m}
+    elif tool_id == "contrast_stretching":
+        det = contrast_stretching.apply_detailed(
+            src_copy,
+            r1=int(p["r1"]),
+            r2=int(p["r2"]),
+            s1=int(p["s1"]),
+            s2=int(p["s2"]),
+            levels=int(p["levels"]),
+        )
+        raw_out = det["output_image"]
+        diagnostics = {
+            "Levels (L)": str(det["levels"]),
+            "Slopes (α / β / γ)": f"{det['alpha']:.3f} / {det['beta']:.3f} / {det['gamma']:.3f}",
+            "Breakpoints": f"({det['r1']},{det['s1']}) -> ({det['r2']},{det['s2']})",
+        }
+        extra = dict(det)
     elif tool_id == "negative":
         raw_out = negative.apply(src_copy)
     elif tool_id == "logarithmic":
@@ -1253,42 +1535,53 @@ def execute_editor_operation(
         raw_out = gray_level_slicing.apply(src_copy, lower=low, upper=high)
         diagnostics = {"Band": f"({low} < I < {high})"}
     elif tool_id == "traditional_filter":
-        raw_out = traditional_filter.apply(src_copy)
-        diagnostics = {"Kernel": "3×3 / 9 (float64)"}
+        bm = str(p["border_mode"])
+        raw_out = traditional_filter.apply(src_copy, border_mode=bm)
+        diagnostics = {"Kernel": "3×3 / 9 (float64)", "Border": bm}
     elif tool_id == "pyramidal_filter":
-        raw_out = pyramidal_filter.apply(src_copy)
-        diagnostics = {"Kernel": "5×5 / 81 (float64)"}
+        bm = str(p["border_mode"])
+        raw_out = pyramidal_filter.apply(src_copy, border_mode=bm)
+        diagnostics = {"Kernel": "5×5 / 81 (float64)", "Border": bm}
     elif tool_id == "circular_filter":
-        raw_out = circular_filter.apply(src_copy)
-        diagnostics = {"Kernel": "5×5 / 21 (float64)"}
+        bm = str(p["border_mode"])
+        raw_out = circular_filter.apply(src_copy, border_mode=bm)
+        diagnostics = {"Kernel": "5×5 / 21 (float64)", "Border": bm}
     elif tool_id == "cone_filter":
-        raw_out = cone_filter.apply(src_copy)
-        diagnostics = {"Kernel": "5×5 / 25 (float64)"}
+        bm = str(p["border_mode"])
+        raw_out = cone_filter.apply(src_copy, border_mode=bm)
+        diagnostics = {"Kernel": "5×5 / 25 (float64)", "Border": bm}
     elif tool_id == "gaussian_filter":
-        raw_out = gaussian_filter.apply(src_copy)
-        diagnostics = {"Kernel": "3×3 / 16 (Gaussian)"}
+        bm = str(p["border_mode"])
+        raw_out = gaussian_filter.apply(src_copy, border_mode=bm)
+        diagnostics = {"Kernel": "3×3 / 16 (Gaussian)", "Border": bm}
     elif tool_id == "median_filter":
+        bm = str(p["border_mode"])
         raw_out = median_filter.apply(
             src_copy,
             ksize=int(p["ksize"]),
             preserve_color=bool(p["preserve_color"]),
             mode=str(p["mode"]),
+            border_mode=bm,
         )
-        diagnostics = {"Kernel": f"{int(p['ksize'])}×{int(p['ksize'])} Median", "Mode": str(p["mode"])}
+        diagnostics = {"Kernel": f"{int(p['ksize'])}×{int(p['ksize'])} Median", "Mode": str(p["mode"]), "Border": bm}
     elif tool_id == "min_filter":
+        bm = str(p["border_mode"])
         raw_out = min_filter.apply(
             src_copy,
             ksize=int(p["ksize"]),
             preserve_color=bool(p["preserve_color"]),
+            border_mode=bm,
         )
-        diagnostics = {"Kernel": f"{int(p['ksize'])}×{int(p['ksize'])} Min"}
+        diagnostics = {"Kernel": f"{int(p['ksize'])}×{int(p['ksize'])} Min", "Border": bm}
     elif tool_id == "max_filter":
+        bm = str(p["border_mode"])
         raw_out = max_filter.apply(
             src_copy,
             ksize=int(p["ksize"]),
             preserve_color=bool(p["preserve_color"]),
+            border_mode=bm,
         )
-        diagnostics = {"Kernel": f"{int(p['ksize'])}×{int(p['ksize'])} Max"}
+        diagnostics = {"Kernel": f"{int(p['ksize'])}×{int(p['ksize'])} Max", "Border": bm}
     elif tool_id == "laplacian":
         raw_out = laplacian.apply(src_copy, visualization=str(p["visualization"]))
         diagnostics = {"Kernel": "3×3 Laplacian (CV_32F)", "Mode": str(p["visualization"])}
@@ -1304,6 +1597,21 @@ def execute_editor_operation(
     elif tool_id == "combined_edges":
         raw_out = combined_edges.apply(src_copy)
         diagnostics = {"Formula": "|Gy| + |Gx| + |GD| (CV_32F)"}
+    elif tool_id == "sobel_gradient_pipeline":
+        det = sobel_gradient_pipeline.apply_detailed(
+            src_copy,
+            threshold=int(p["threshold"]),
+            output_stage=str(p["output_stage"]),
+        )
+        raw_out = det["output_image"]
+        diagnostics = {
+            "Stage": str(det["output_stage"]),
+            "Gx Range (CV_32F)": f"[{det['gx_min']:.1f}, {det['gx_max']:.1f}]",
+            "Gy Range (CV_32F)": f"[{det['gy_min']:.1f}, {det['gy_max']:.1f}]",
+            "Max Magnitude": f"{det['magnitude_max']:.1f}",
+            "Edge Pixels": f"{det['edge_pixels']:,} / {det['total_pixels']:,}",
+        }
+        extra = dict(det)
     elif tool_id == "ideal_low_pass_dft":
         d0 = int(p["cutoff_radius"])
         preserve_color = bool(p["preserve_color"])
@@ -1336,35 +1644,29 @@ def execute_editor_operation(
             "cutoff_radius": res.cutoff_radius,
             "dft_context": ctx,
         }
-    elif tool_id == "dilation":
-        det = dilation.apply_detailed(
+    elif tool_id in ("dilation", "erosion", "opening", "closing", "morphological_gradient"):
+        morph_mod = {
+            "dilation": dilation,
+            "erosion": erosion,
+            "opening": opening,
+            "closing": closing,
+            "morphological_gradient": morphological_gradient,
+        }[tool_id]
+        det = morph_mod.apply_detailed(
             src_copy,
             threshold=int(p["threshold"]),
             kernel_width=int(p["kernel_width"]),
             kernel_height=int(p["kernel_height"]),
             shape=str(p["shape"]),
             mode=str(p["mode"]),
+            anchor_x=int(p["anchor_x"]),
+            anchor_y=int(p["anchor_y"]),
         )
         raw_out = det["output_image"]  # type: ignore[assignment]
         diagnostics = {
             "Mode": str(det["mode"]),
             "SE": f"{int(p['kernel_width'])}×{int(p['kernel_height'])} ({p['shape']})",
-            "Threshold": str(int(p["threshold"])),
-        }
-        extra = dict(det)
-    elif tool_id == "erosion":
-        det = erosion.apply_detailed(
-            src_copy,
-            threshold=int(p["threshold"]),
-            kernel_width=int(p["kernel_width"]),
-            kernel_height=int(p["kernel_height"]),
-            shape=str(p["shape"]),
-            mode=str(p["mode"]),
-        )
-        raw_out = det["output_image"]  # type: ignore[assignment]
-        diagnostics = {
-            "Mode": str(det["mode"]),
-            "SE": f"{int(p['kernel_width'])}×{int(p['kernel_height'])} ({p['shape']})",
+            "Anchor": str(det["anchor"]),
             "Threshold": str(int(p["threshold"])),
         }
         extra = dict(det)
@@ -1379,6 +1681,56 @@ def execute_editor_operation(
         diagnostics = {
             "Threshold": str(int(p["threshold"])),
             "Foreground": f"{det['foreground_ratio']:.1%}",
+        }
+        extra = dict(det)
+    elif tool_id == "iterative_thresholding":
+        init_t = None if bool(p["use_auto_init"]) else float(p["initial_threshold"])
+        det = iterative_thresholding.apply_detailed(
+            src_copy,
+            initial_threshold=init_t,
+            delta_t=float(p["delta_t"]),
+        )
+        raw_out = det["output_image"]
+        diagnostics = {
+            "Initial T": f"{det['initial_threshold']:.2f}",
+            "Final T": f"{det['final_threshold']:.2f}",
+            "Iterations": f"{det['iterations']} ({det['stop_reason']})",
+            "Foreground": f"{det['foreground_ratio']:.1%}",
+        }
+        extra = dict(det)
+    elif tool_id == "region_growing":
+        rows, cols = src_copy.shape[:2]
+        sx = min(max(0, int(p["seed_x"])), cols - 1)
+        sy = min(max(0, int(p["seed_y"])), rows - 1)
+        det = region_growing.apply_detailed(
+            src_copy,
+            seed_x=sx,
+            seed_y=sy,
+            tolerance=int(p["tolerance"]),
+            connectivity=str(p["connectivity"]),
+            criterion=str(p["criterion"]),
+        )
+        raw_out = det["output_image"]
+        diagnostics = {
+            "Seed": f"({det['seed_x']}, {det['seed_y']}) = {det['seed_intensity']}",
+            "Connectivity": f"{det['connectivity']}-way",
+            "Tolerance": str(det["tolerance"]),
+            "Region Size": f"{det['region_size']:,} px ({det['region_ratio']:.1%})",
+        }
+        extra = dict(det)
+    elif tool_id == "huffman_compression":
+        det = huffman_compression.apply_detailed(
+            src_copy,
+            mode=str(p["mode"]),
+            quantization_step=int(p["quantization_step"]),
+        )
+        raw_out = det["output_image"]
+        psnr_str = "∞ (Exact)" if det["identical"] else f"{det['psnr']:.2f} dB"
+        diagnostics = {
+            "L_avg": f"{det['l_avg']:.4f} bits/symbol",
+            "CR Theoretical": f"{det['cr_theoretical']:.3f}×",
+            "CR Actual": f"{det['cr_actual']:.3f}× ({det['compressed_bytes']:,} / {det['original_bytes']:,} B)",
+            "RMSE / PSNR": f"{det['rmse']:.4f} / {psnr_str}",
         }
         extra = dict(det)
     else:

@@ -8,8 +8,8 @@
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QFontMetrics, QPixmap, QResizeEvent, QShowEvent
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QFontMetrics, QMouseEvent, QPixmap, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -27,6 +27,8 @@ from ui.widgets.icons import make_icon
 
 class ImageViewer(QFrame):
     """Displays a NumPy image (grayscale or RGB/BGR) inside a dark recessed canvas well."""
+
+    pixel_clicked = Signal(int, int)
 
     def __init__(
         self,
@@ -173,6 +175,36 @@ class ImageViewer(QFrame):
             return 100
         logical_w = shown.deviceIndependentSize().width()
         return max(1, int(round((logical_w / float(src.width())) * 100.0)))
+
+    def map_label_pos_to_pixel(self, local_x: float, local_y: float) -> tuple[int, int] | None:
+        """Map a coordinate in ``_image_label`` space to exact source ``(row, col)``."""
+        if not self.has_image():
+            return None
+        src = self._source_pixmap
+        shown = self._image_label.pixmap()
+        if src is None or shown is None or shown.isNull():
+            return None
+        disp_w = float(shown.deviceIndependentSize().width())
+        disp_h = float(shown.deviceIndependentSize().height())
+        if disp_w <= 0.0 or disp_h <= 0.0:
+            return None
+        off_x = (self._image_label.width() - disp_w) * 0.5
+        off_y = (self._image_label.height() - disp_h) * 0.5
+        rel_x = (local_x - off_x) / disp_w
+        rel_y = (local_y - off_y) / disp_h
+        if not (0.0 <= rel_x < 1.0 and 0.0 <= rel_y < 1.0):
+            return None
+        col = min(src.width() - 1, max(0, int(rel_x * src.width())))
+        row = min(src.height() - 1, max(0, int(rel_y * src.height())))
+        return (row, col)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.has_image():
+            lbl_pos = self._image_label.mapFrom(self, event.position().toPoint())
+            mapped = self.map_label_pos_to_pixel(float(lbl_pos.x()), float(lbl_pos.y()))
+            if mapped is not None:
+                self.pixel_clicked.emit(mapped[0], mapped[1])
+        super().mousePressEvent(event)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)

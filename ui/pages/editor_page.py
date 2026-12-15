@@ -1104,6 +1104,7 @@ class EditorStudioPage(QWidget):
         self.canvas.crop_rect_changed.connect(self._on_canvas_crop_changed)
         self.canvas.selection_changed.connect(self._on_canvas_selection_changed)
         self.canvas.open_requested.connect(self.open_image_dialog)
+        self.canvas.pixel_hovered.connect(self._on_canvas_pixel_hovered)
         layout.addWidget(self.canvas, stretch=1)
 
         # Compact Bottom Document Status Strip
@@ -1117,6 +1118,10 @@ class EditorStudioPage(QWidget):
         self.doc_info_label.setMinimumWidth(0)
         self.doc_info_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         f_layout.addWidget(self.doc_info_label, stretch=1)
+
+        self.pixel_hover_label = QLabel("Pixel: —")
+        self.pixel_hover_label.setObjectName("MonoValue")
+        f_layout.addWidget(self.pixel_hover_label)
 
         self.processing_pill = QLabel("Ready")
         self.processing_pill.setObjectName("StatusPill")
@@ -1189,7 +1194,7 @@ class EditorStudioPage(QWidget):
             "1. Canvas & Geometry — Pan, Selection, Crop, Rotate, Flip, Resize\n"
             "2. Adjustments — Live Light & Color tuning\n"
             "3. Effects — Dedicated Noise synthesis (4 models)\n"
-            "4. Classic Processing — All 33 operations across 9 categories\n"
+            "4. Classic Processing — All 42 operations across 9 categories\n"
             "5. History — Step list, Undo, Redo & Export"
         )
         desc.setObjectName("MutedText")
@@ -2789,6 +2794,21 @@ class EditorStudioPage(QWidget):
     def _on_canvas_zoom_changed(self, zoom: float) -> None:
         self.zoom_label.setText(f"{int(round(zoom * 100))}%")
         self._sync_status_strip()
+
+    def _on_canvas_pixel_hovered(self, row: int, col: int) -> None:
+        display = self.document.get_display_image()
+        if display is None or row < 0 or col < 0 or row >= display.shape[0] or col >= display.shape[1]:
+            self.pixel_hover_label.setText("Pixel: —")
+            return
+        if display.ndim == 2:
+            val_txt = f"Gray={int(display[row, col])}"
+        elif display.shape[2] == 4:
+            b, g, r, a = display[row, col]
+            val_txt = f"RGB=({int(r)},{int(g)},{int(b)}) A={int(a)}"
+        else:
+            b, g, r = display[row, col]
+            val_txt = f"RGB=({int(r)},{int(g)},{int(b)})"
+        self.pixel_hover_label.setText(f"(r={row}, c={col}) {val_txt}")
 
     def _on_crop_aspect_changed(self) -> None:
         preset = str(self.crop_aspect_combo.currentData())

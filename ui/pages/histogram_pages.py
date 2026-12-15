@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QRadioButton,
     QSizePolicy,
     QSlider,
@@ -23,7 +24,11 @@ from PySide6.QtWidgets import (
 )
 
 from core.image_state import ImageState
-from operations.histogram import histogram_calculation, histogram_equalization
+from operations.histogram import (
+    contrast_stretching,
+    histogram_calculation,
+    histogram_equalization,
+)
 from ui.pages.base_tool_page import BaseToolPage
 from ui.widgets.histogram_canvas import HistogramCanvas
 
@@ -586,3 +591,216 @@ class HistogramEqualizationPage(BaseToolPage):
             f"Bins: {m['active_bins_before']} → {m['active_bins_after']}"
         )
         return res["equalized_image"]
+
+
+# ============================================================
+# PIXELLAB GUI TOOL: PIECEWISE-LINEAR CONTRAST STRETCHING (W6)
+# SEARCH TAG: PX:GUI:HISTOGRAM:CONTRAST_STRETCHING
+# CONNECTED OPERATION: PX:HISTOGRAM:CONTRAST_STRETCHING
+# PURPOSE: Piecewise-linear contrast stretching with 3 slopes, transfer curve & histograms.
+# ============================================================
+class ContrastStretchingPage(BaseToolPage):
+    """Lecture W6 Piecewise-Linear Contrast Stretching with transfer function and histograms."""
+
+    def __init__(self, image_state: ImageState, parent: QWidget | None = None) -> None:
+        self._last_result: dict[str, object] | None = None
+        super().__init__(
+            tool_id="contrast_stretching",
+            title="Contrast Stretching (Piecewise)",
+            subtitle="Remap intensities across 3 linear segments (r1, r2, s1, s2, L) with transfer function & histograms.",
+            source_file="Lecture W6 (pp. 1–3)",
+            image_state=image_state,
+            academic_info={
+                "overview": (
+                    "Expands a known input intensity range [r1, r2] into a wider output range [s1, s2] "
+                    "using three piecewise-linear segments with slopes α, β, and γ."
+                ),
+                "concept": (
+                    "Preferred when the target intensity band is known. Lecture W6 example: "
+                    "3-bit (L=8) image with r1=3, r2=5, s1=2, s2=6 yields α=0.667, β=2.0, γ=0.5."
+                ),
+                "formula": (
+                    "α = s1 / r1,  β = (s2 - s1) / (r2 - r1),  γ = (L - 1 - s2) / (L - 1 - r2)\n"
+                    "s = α·r  [0 ≤ r ≤ r1]\n"
+                    "s = β·(r - r1) + s1  [r1 < r ≤ r2]\n"
+                    "s = γ·(r - r2) + s2  [r2 < r ≤ L - 1]"
+                ),
+                "parameters": "L = 256, r1 = 70, r2 = 180, s1 = 20, s2 = 235",
+                "output": "Contrast-stretched grayscale image paired with input/output histograms and piecewise slopes.",
+            },
+            has_parameters=True,
+            allow_save=True,
+            default_save_name="contrast_stretched.png",
+            processed_title="Contrast Stretched",
+            parent=parent,
+        )
+        self.clear_no_params_notice()
+
+        self.hist_canvas = HistogramCanvas()
+        self.hist_canvas.setMinimumHeight(180)
+        self.hist_canvas.setMaximumHeight(230)
+        self.visual_layout.addWidget(self.hist_canvas, stretch=2)
+
+        ctrl_card = QFrame()
+        ctrl_card.setObjectName("MatrixCell")
+        ctrl_lay = QVBoxLayout(ctrl_card)
+        ctrl_lay.setContentsMargins(10, 8, 10, 8)
+        ctrl_lay.setSpacing(6)
+
+        l_row = QHBoxLayout()
+        l_row.addWidget(QLabel("Levels (L):"))
+        self.levels_spin = QSpinBox()
+        self.levels_spin.setRange(2, 256)
+        self.levels_spin.setValue(contrast_stretching.DEFAULT_LEVELS)
+        l_row.addWidget(self.levels_spin)
+        ctrl_lay.addLayout(l_row)
+
+        bp_row1 = QHBoxLayout()
+        bp_row1.addWidget(QLabel("r1:"))
+        self.r1_spin = QSpinBox()
+        self.r1_spin.setRange(0, 255)
+        self.r1_spin.setValue(contrast_stretching.DEFAULT_R1)
+        bp_row1.addWidget(self.r1_spin)
+        bp_row1.addWidget(QLabel("r2:"))
+        self.r2_spin = QSpinBox()
+        self.r2_spin.setRange(0, 255)
+        self.r2_spin.setValue(contrast_stretching.DEFAULT_R2)
+        bp_row1.addWidget(self.r2_spin)
+        ctrl_lay.addLayout(bp_row1)
+
+        bp_row2 = QHBoxLayout()
+        bp_row2.addWidget(QLabel("s1:"))
+        self.s1_spin = QSpinBox()
+        self.s1_spin.setRange(0, 255)
+        self.s1_spin.setValue(contrast_stretching.DEFAULT_S1)
+        bp_row2.addWidget(self.s1_spin)
+        bp_row2.addWidget(QLabel("s2:"))
+        self.s2_spin = QSpinBox()
+        self.s2_spin.setRange(0, 255)
+        self.s2_spin.setValue(contrast_stretching.DEFAULT_S2)
+        bp_row2.addWidget(self.s2_spin)
+        ctrl_lay.addLayout(bp_row2)
+
+        preset_row = QHBoxLayout()
+        self.lecture_btn = QPushButton("Lecture W6 Preset (L=8, 3,5→2,6)")
+        self.lecture_btn.clicked.connect(self._apply_lecture_preset)
+        preset_row.addWidget(self.lecture_btn)
+        ctrl_lay.addLayout(preset_row)
+
+        self.controls_layout.addWidget(ctrl_card)
+
+        self._slopes_label = QLabel("Run operation to compute piecewise slopes α, β, γ and transfer LUT.")
+        self._slopes_label.setObjectName("MonoValue")
+        self._slopes_label.setWordWrap(True)
+        self.controls_layout.addWidget(self._slopes_label)
+        self.controls_layout.addStretch(1)
+
+        self.levels_spin.valueChanged.connect(self._on_levels_changed)
+        for sp in (self.r1_spin, self.r2_spin, self.s1_spin, self.s2_spin):
+            sp.valueChanged.connect(self._on_bp_changed)
+
+    def _on_levels_changed(self, levels: int) -> None:
+        max_l = max(1, levels - 1)
+        for sp in (self.r1_spin, self.r2_spin, self.s1_spin, self.s2_spin):
+            sp.blockSignals(True)
+            sp.setRange(0, max_l)
+            if sp.value() > max_l:
+                sp.setValue(max_l)
+            sp.blockSignals(False)
+        self._on_bp_changed()
+
+    def _on_bp_changed(self) -> None:
+        if self.r1_spin.value() > self.r2_spin.value():
+            self.r2_spin.blockSignals(True)
+            self.r2_spin.setValue(self.r1_spin.value())
+            self.r2_spin.blockSignals(False)
+        if self.s1_spin.value() > self.s2_spin.value():
+            self.s2_spin.blockSignals(True)
+            self.s2_spin.setValue(self.s1_spin.value())
+            self.s2_spin.blockSignals(False)
+        self.academic_panel.set_parameters(
+            f"L={self.levels_spin.value()}, r1={self.r1_spin.value()}, r2={self.r2_spin.value()}, "
+            f"s1={self.s1_spin.value()}, s2={self.s2_spin.value()}"
+        )
+        self.schedule_auto_run()
+
+    def _apply_lecture_preset(self) -> None:
+        p = contrast_stretching.LECTURE_PRESET
+        for sp in (self.levels_spin, self.r1_spin, self.r2_spin, self.s1_spin, self.s2_spin):
+            sp.blockSignals(True)
+        try:
+            self.levels_spin.setValue(p["levels"])
+            max_l = p["levels"] - 1
+            for sp in (self.r1_spin, self.r2_spin, self.s1_spin, self.s2_spin):
+                sp.setRange(0, max_l)
+            self.r1_spin.setValue(p["r1"])
+            self.r2_spin.setValue(p["r2"])
+            self.s1_spin.setValue(p["s1"])
+            self.s2_spin.setValue(p["s2"])
+        finally:
+            for sp in (self.levels_spin, self.r1_spin, self.r2_spin, self.s1_spin, self.s2_spin):
+                sp.blockSignals(False)
+        self._on_bp_changed()
+
+    def get_parameters_signature(self) -> tuple[object, ...]:
+        return (
+            self.levels_spin.value(),
+            self.r1_spin.value(),
+            self.r2_spin.value(),
+            self.s1_spin.value(),
+            self.s2_spin.value(),
+        )
+
+    def reset_parameters(self) -> None:
+        for sp in (self.levels_spin, self.r1_spin, self.r2_spin, self.s1_spin, self.s2_spin):
+            sp.blockSignals(True)
+        try:
+            self.levels_spin.setValue(contrast_stretching.DEFAULT_LEVELS)
+            for sp in (self.r1_spin, self.r2_spin, self.s1_spin, self.s2_spin):
+                sp.setRange(0, 255)
+            self.r1_spin.setValue(contrast_stretching.DEFAULT_R1)
+            self.r2_spin.setValue(contrast_stretching.DEFAULT_R2)
+            self.s1_spin.setValue(contrast_stretching.DEFAULT_S1)
+            self.s2_spin.setValue(contrast_stretching.DEFAULT_S2)
+        finally:
+            for sp in (self.levels_spin, self.r1_spin, self.r2_spin, self.s1_spin, self.s2_spin):
+                sp.blockSignals(False)
+        self._on_bp_changed()
+
+    def on_image_changed(self, image: np.ndarray | None) -> None:
+        self._last_result = None
+        self.hist_canvas.clear_plot("Load an image and run Contrast Stretching")
+
+    def get_diagnostics(self) -> dict[str, str]:
+        if not self._last_result:
+            return {}
+        r = self._last_result
+        return {
+            "Levels (L)": str(r["levels"]),
+            "Slopes (α / β / γ)": f"{r['alpha']:.4f} / {r['beta']:.4f} / {r['gamma']:.4f}",
+            "Breakpoints": f"({r['r1']}, {r['s1']}) → ({r['r2']}, {r['s2']})",
+        }
+
+    def execute_operation(self, image: np.ndarray) -> np.ndarray:
+        res = contrast_stretching.apply_detailed(
+            image,
+            r1=self.r1_spin.value(),
+            r2=self.r2_spin.value(),
+            s1=self.s1_spin.value(),
+            s2=self.s2_spin.value(),
+            levels=self.levels_spin.value(),
+        )
+        self._last_result = res
+        self.hist_canvas.plot_contrast_stretching(
+            res["original_histogram"],
+            res["output_histogram"],
+            res["r_values"],
+            res["s_float"],
+            int(res["levels"]),
+        )
+        lut_preview = res["lut"].tolist() if res["levels"] <= 16 else f"len={len(res['lut'])}"
+        self._slopes_label.setText(
+            f"α = {res['alpha']:.4f}  ·  β = {res['beta']:.4f}  ·  γ = {res['gamma']:.4f}\n"
+            f"Transfer LUT: {lut_preview}"
+        )
+        return res["output_image"]

@@ -52,6 +52,7 @@ class DFTContext:
     cr_channel: np.ndarray | None = None
     cb_channel: np.ndarray | None = None
     alpha_channel: np.ndarray | None = None
+    padded_input_u8: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,7 @@ class IdealLowPassResult:
     max_radius: int
     cutoff_radius: int
     color_mode: str = "grayscale"
+    padded_input: np.ndarray | None = None
 
 
 def float01_to_uint8(array: np.ndarray) -> np.ndarray:
@@ -253,6 +255,7 @@ def prepare_dft(image: np.ndarray, preserve_color: bool = True) -> DFTContext:
         cr_channel=cr_ch,
         cb_channel=cb_ch,
         alpha_channel=alpha_ch,
+        padded_input_u8=float01_to_uint8(padded),
     )
 
 
@@ -330,6 +333,7 @@ def apply_ideal_low_pass(
         max_radius=context.max_radius,
         cutoff_radius=effective_d0,
         color_mode=context.color_mode,
+        padded_input=context.padded_input_u8.copy() if context.padded_input_u8 is not None else None,
     )
 
 

@@ -19,10 +19,39 @@ MAX_BINARY_VALUE: int = 255
 DEFAULT_SE_WIDTH: int = 9
 DEFAULT_SE_HEIGHT: int = 9
 DEFAULT_SE_SHAPE: str = "rect"
+DEFAULT_ANCHOR: tuple[int, int] = (-1, -1)
 SUPPORTED_SHAPES: tuple[str, ...] = ("rect", "ellipse", "cross")
 MODE_BINARY: str = "binary"
 MODE_GRAYSCALE: str = "grayscale"
 SUPPORTED_MODES: tuple[str, ...] = (MODE_BINARY, MODE_GRAYSCALE)
+
+
+def validate_anchor(
+    anchor_x: int,
+    anchor_y: int,
+    width: int,
+    height: int,
+) -> tuple[int, int]:
+    """Validate structuring element origin/anchor ``(anchor_x, anchor_y)``.
+
+    ``(-1, -1)`` selects the centered anchor ``(width // 2, height // 2)``.
+    Otherwise ``0 <= anchor_x < width`` and ``0 <= anchor_y < height``.
+    """
+    for name, val in (("anchor_x", anchor_x), ("anchor_y", anchor_y)):
+        if isinstance(val, bool) or not isinstance(val, (int, np.integer)):
+            raise TypeError(f"{name} must be an integer, got {type(val).__name__}.")
+    ax, ay = int(anchor_x), int(anchor_y)
+    if ax == -1 and ay == -1:
+        return (width // 2, height // 2)
+    if ax == -1:
+        ax = width // 2
+    if ay == -1:
+        ay = height // 2
+    if not (0 <= ax < width) or not (0 <= ay < height):
+        raise ValueError(
+            f"Anchor ({ax}, {ay}) out of bounds for structuring element ({width}x{height})."
+        )
+    return (ax, ay)
 
 
 def validate_threshold(threshold: int) -> int:
