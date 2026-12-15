@@ -107,7 +107,7 @@ class ImageViewer(QFrame):
         self._image_label = QLabel()
         self._image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._image_label.setStyleSheet("background-color: transparent;")
-        self._image_label.setMinimumSize(120, 120)
+        self._image_label.setMinimumSize(64 if compact_header else 120, 64 if compact_header else 120)
         self._image_label.setSizePolicy(
             QSizePolicy.Policy.Ignored,
             QSizePolicy.Policy.Ignored,
@@ -145,7 +145,9 @@ class ImageViewer(QFrame):
         rows, cols = image.shape[:2]
         channels = 1 if image.ndim == 2 else image.shape[2]
         mode = "GRAY" if channels == 1 else ("RGBA" if channels == 4 else "RGB")
-        self._meta_label.setText(f"{cols}×{rows} · {mode}")
+        full_meta = f"{cols}×{rows} · {mode}"
+        self._meta_label.setToolTip(full_meta)
+        self._meta_label.setText(f"{cols}×{rows}" if self._compact_header else full_meta)
         self._well_stack.setCurrentIndex(1)
         self._update_scaled_pixmap()
 

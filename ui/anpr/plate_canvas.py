@@ -55,7 +55,7 @@ class PlateImageCanvas(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setMinimumSize(320, 260)
+        self.setMinimumSize(260, 220)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMouseTracking(True)
 
@@ -81,8 +81,9 @@ class PlateImageCanvas(QWidget):
 
         self._empty_card = QFrame()
         self._empty_card.setObjectName("EditorEmptyCard")
-        self._empty_card.setMinimumWidth(340)
+        self._empty_card.setMinimumWidth(240)
         self._empty_card.setMaximumWidth(460)
+        self._empty_card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         lay = QVBoxLayout(self._empty_card)
         lay.setContentsMargins(22, 18, 22, 18)
         lay.setSpacing(10)

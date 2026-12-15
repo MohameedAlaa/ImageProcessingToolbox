@@ -287,7 +287,7 @@ def build_stylesheet() -> str:
         font-weight: 600;
     }}
 
-    QListWidget#HistoryList, QListWidget#OpsList {{
+    QListWidget#PlatesList, QListWidget#HistoryList, QListWidget#OpsList {{
         background-color: {p['bg_well']};
         border: 1px solid {p['border_subtle']};
         border-radius: 7px;
@@ -295,24 +295,23 @@ def build_stylesheet() -> str:
         padding: 4px;
     }}
 
-    QListWidget#HistoryList::item {{
-        padding: 6px 9px;
+    QListWidget#PlatesList:focus, QListWidget#HistoryList:focus, QListWidget#OpsList:focus {{
+        border: 1px solid {p['accent_primary']};
+    }}
+
+    QListWidget#PlatesList::item {{
+        padding: 5px 8px;
         border-radius: 5px;
         color: {p['text_primary']};
         font-size: 12px;
     }}
 
-    QListWidget#OpsList::item {{
-        padding: 4px 8px;
-        border-radius: 5px;
-        color: {p['text_primary']};
-        font-size: 11.5px;
-    }}
-
+    QListWidget#PlatesList::item:hover,
     QListWidget#HistoryList::item:hover, QListWidget#OpsList::item:hover {{
         background-color: {p['bg_elevated']};
     }}
 
+    QListWidget#PlatesList::item:selected,
     QListWidget#HistoryList::item:selected, QListWidget#OpsList::item:selected {{
         background-color: {p['accent_primary_soft']};
         border: 1px solid {p['accent_primary_border']};
@@ -973,6 +972,10 @@ def build_stylesheet() -> str:
         padding: 4px 26px 4px 9px;
         font-family: {FONT_MONO};
         min-height: 26px;
+    }}
+
+    QComboBox:hover {{
+        border-color: {p['border_focus']};
     }}
 
     QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{

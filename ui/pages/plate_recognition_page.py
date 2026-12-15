@@ -16,9 +16,10 @@ from typing import Any
 
 import numpy as np
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QFontMetrics, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -118,9 +119,15 @@ class _ANPRRecognitionTask(QRunnable):
                 res.source_path = self._source_path
                 for plate in res.plates:
                     plate.source_path = self._source_path
-                self.signals.finished.emit(self._token, res, "")
+                try:
+                    self.signals.finished.emit(self._token, res, "")
+                except RuntimeError:
+                    pass
         except Exception as exc:  # noqa: BLE001
-            self.signals.finished.emit(self._token, None, str(exc))
+            try:
+                self.signals.finished.emit(self._token, None, str(exc))
+            except RuntimeError:
+                pass
 
 
 class _ModelDownloadTask(QRunnable):
@@ -179,6 +186,7 @@ class PlateRecognitionPage(QWidget):
         self._pending_tasks: list[QRunnable] = []
         self._busy: bool = False
         self._updating_edit_field: bool = False
+        self._full_image_info: str = "No image loaded"
 
         self._build_ui()
         self._refresh_model_status()
@@ -262,18 +270,83 @@ class PlateRecognitionPage(QWidget):
         self.progress_bar.setVisible(False)
         body_layout.addWidget(self.progress_bar)
 
-        # Main responsive horizontal splitter: Left (Canvas + Stages) | Right (Inspector)
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.setChildrenCollapsible(False)
-        splitter.setMinimumWidth(0)
-        splitter.addWidget(self._build_left_workspace())
-        splitter.addWidget(self._build_right_inspector())
-        splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 2)
-        splitter.setSizes([640, 420])
-        body_layout.addWidget(splitter, stretch=1)
+        # Main responsive splitter: Left (Canvas + Stages) | Right (Inspector)
+        # Switches smoothly between Horizontal (wide/intermediate) and Vertical (narrow) viewports.
+        self.main_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.main_splitter.setChildrenCollapsible(False)
+        self.main_splitter.setMinimumWidth(0)
+        self.left_workspace_panel = self._build_left_workspace()
+        self.right_inspector_scroll = self._build_right_inspector()
+        self.main_splitter.addWidget(self.left_workspace_panel)
+        self.main_splitter.addWidget(self.right_inspector_scroll)
+        self.main_splitter.setStretchFactor(0, 3)
+        self.main_splitter.setStretchFactor(1, 2)
+        self.main_splitter.setSizes([600, 360])
+        body_layout.addWidget(self.main_splitter, stretch=1)
 
         root.addWidget(body_wrap, stretch=1)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._apply_responsive_layout()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self._apply_responsive_layout()
+
+    def _apply_responsive_layout(self) -> None:
+        avail_w = max(0, self.scroll_area.viewport().width())
+        if avail_w <= 0:
+            avail_w = max(0, self.width())
+        if avail_w <= 0:
+            return
+
+        # Wrap toolbar action/option rows cleanly when viewport is narrow (< 820 px)
+        if hasattr(self, "_btn_bar_layout"):
+            self._btn_bar_layout.setDirection(
+                QBoxLayout.Direction.TopToBottom
+                if avail_w < 820
+                else QBoxLayout.Direction.LeftToRight
+            )
+        if hasattr(self, "_opts_bar_layout"):
+            self._opts_bar_layout.setDirection(
+                QBoxLayout.Direction.TopToBottom
+                if avail_w < 780
+                else QBoxLayout.Direction.LeftToRight
+            )
+
+        # Stack preview and results vertically below 820 px content width; otherwise side-by-side
+        if avail_w < 820:
+            if self.main_splitter.orientation() != Qt.Orientation.Vertical:
+                self.main_splitter.setOrientation(Qt.Orientation.Vertical)
+                self.left_workspace_panel.layout().setContentsMargins(0, 0, 0, 6)
+        else:
+            if self.main_splitter.orientation() != Qt.Orientation.Horizontal:
+                self.main_splitter.setOrientation(Qt.Orientation.Horizontal)
+                self.left_workspace_panel.layout().setContentsMargins(0, 0, 6, 0)
+            right_w = max(310, min(460, int(avail_w * 0.37)))
+            left_w = max(380, avail_w - right_w - 34)
+            self.main_splitter.setSizes([left_w, right_w])
+
+        # Never leave hidden horizontal scroll offset shifting left content under sidebar
+        hbar = self.scroll_area.horizontalScrollBar()
+        if hbar.value() != 0:
+            hbar.setValue(0)
+        rhbar = self.right_inspector_scroll.horizontalScrollBar()
+        if rhbar.value() != 0:
+            rhbar.setValue(0)
+        self._sync_image_info_elided()
+
+    def _sync_image_info_elided(self) -> None:
+        if not hasattr(self, "image_info_label"):
+            return
+        full = self._full_image_info
+        self.image_info_label.setToolTip(full)
+        avail = max(120, self.image_info_label.width())
+        elided = QFontMetrics(self.image_info_label.font()).elidedText(
+            full, Qt.TextElideMode.ElideMiddle, avail
+        )
+        self.image_info_label.setText(elided)
 
     def _build_toolbar(self) -> QFrame:
         bar = QFrame()
@@ -297,10 +370,12 @@ class PlateRecognitionPage(QWidget):
         title_col.setSpacing(2)
         title = QLabel("Plate OCR")
         title.setObjectName("PageTitle")
-        subtitle = QLabel("Bilingual Arabic & English Vehicle License Plate Recognition")
+        title.setMinimumWidth(0)
+        subtitle = QLabel("Arabic & English Vehicle License Plate Recognition")
         subtitle.setObjectName("MutedText")
         subtitle.setWordWrap(True)
-        subtitle.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        subtitle.setMinimumWidth(0)
+        subtitle.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
         title_col.addWidget(title)
         title_col.addWidget(subtitle)
         top_row.addLayout(title_col, stretch=1)
@@ -320,93 +395,130 @@ class PlateRecognitionPage(QWidget):
         top_row.addWidget(self.download_models_btn)
         layout.addLayout(top_row)
 
-        # Row 2: Primary recognition & selection actions
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(6)
+        # Row 2: Responsive two-group action strip (wraps to 2 rows below 820 px without clipping)
+        self._btn_bar_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._btn_bar_layout.setContentsMargins(0, 0, 0, 0)
+        self._btn_bar_layout.setSpacing(6)
+
+        primary_btns = QHBoxLayout()
+        primary_btns.setContentsMargins(0, 0, 0, 0)
+        primary_btns.setSpacing(6)
 
         self.upload_btn = QPushButton("Open Image")
         self.upload_btn.setIcon(make_icon("upload", PALETTE["text_primary"], 14))
         self.upload_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.upload_btn.setToolTip("Load a vehicle or cropped plate image (Ctrl+O)")
+        self.upload_btn.setMinimumWidth(0)
         self.upload_btn.clicked.connect(self.open_image_dialog)
-        btn_row.addWidget(self.upload_btn)
+        primary_btns.addWidget(self.upload_btn)
 
         self.run_btn = QPushButton("Run Recognition")
         self.run_btn.setProperty("variant", "primary")
         self.run_btn.setIcon(make_icon("play", PALETTE["accent_primary_text"], 14))
         self.run_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.run_btn.setToolTip("Detect plates and recognize Arabic & English text locally (F5)")
+        self.run_btn.setMinimumWidth(0)
         self.run_btn.clicked.connect(self.run_recognition)
-        btn_row.addWidget(self.run_btn)
+        primary_btns.addWidget(self.run_btn)
 
         self.manual_select_btn = QPushButton("Manual Select")
         self.manual_select_btn.setCheckable(True)
         self.manual_select_btn.setIcon(make_icon("select_rect", PALETTE["text_primary"], 14))
         self.manual_select_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.manual_select_btn.setToolTip("Drag a rectangle around a plate region manually")
+        self.manual_select_btn.setMinimumWidth(0)
         self.manual_select_btn.toggled.connect(self._on_manual_mode_toggled)
-        btn_row.addWidget(self.manual_select_btn)
+        primary_btns.addWidget(self.manual_select_btn)
+        primary_btns.addStretch(1)
+        self._btn_bar_layout.addLayout(primary_btns, stretch=1)
 
-        btn_row.addStretch(1)
+        utility_btns = QHBoxLayout()
+        utility_btns.setContentsMargins(0, 0, 0, 0)
+        utility_btns.setSpacing(6)
 
         self.cancel_btn = QPushButton("Cancel")
         self.cancel_btn.setVisible(False)
         self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_btn.setMinimumWidth(0)
         self.cancel_btn.clicked.connect(self.cancel_recognition)
-        btn_row.addWidget(self.cancel_btn)
+        utility_btns.addWidget(self.cancel_btn)
 
         self.reprocess_btn = QPushButton("Reprocess")
         self.reprocess_btn.setIcon(make_icon("rotate_cw", PALETTE["text_primary"], 14))
         self.reprocess_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.reprocess_btn.setToolTip("Re-run OCR on the active/selected plate box")
+        self.reprocess_btn.setMinimumWidth(0)
         self.reprocess_btn.clicked.connect(self.reprocess_selected_plate)
-        btn_row.addWidget(self.reprocess_btn)
+        utility_btns.addWidget(self.reprocess_btn)
 
         self.reset_btn = QPushButton("Reset")
         self.reset_btn.setIcon(make_icon("reset", PALETTE["text_primary"], 14))
         self.reset_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.reset_btn.setToolTip("Clear recognition results and manual selection")
+        self.reset_btn.setMinimumWidth(0)
         self.reset_btn.clicked.connect(self.reset_recognition)
-        btn_row.addWidget(self.reset_btn)
+        utility_btns.addWidget(self.reset_btn)
 
         self.export_btn = QPushButton("Export")
         self.export_btn.setIcon(make_icon("save", PALETTE["text_primary"], 14))
         self.export_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.export_btn.setToolTip("Export JSON recognition report and extracted plate crops")
+        self.export_btn.setMinimumWidth(0)
         self.export_btn.clicked.connect(self.export_results_dialog)
-        btn_row.addWidget(self.export_btn)
+        utility_btns.addWidget(self.export_btn)
+        self._btn_bar_layout.addLayout(utility_btns)
 
-        layout.addLayout(btn_row)
+        layout.addLayout(self._btn_bar_layout)
 
-        # Row 3: Pipeline mode options
-        opts_row = QHBoxLayout()
-        opts_row.setSpacing(14)
+        # Row 3: Responsive pipeline options (wraps onto 2 clean rows below 780 px)
+        self._opts_bar_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._opts_bar_layout.setContentsMargins(0, 0, 0, 0)
+        self._opts_bar_layout.setSpacing(10)
+
+        chk_row = QHBoxLayout()
+        chk_row.setContentsMargins(0, 0, 0, 0)
+        chk_row.setSpacing(12)
 
         self.direct_crop_checkbox = QCheckBox("Direct Plate Crop (Full-Image Fallback)")
         self.direct_crop_checkbox.setToolTip(
             "Explicit fallback: bypass vehicle plate detector and run OCR on the full uploaded image"
         )
-        opts_row.addWidget(self.direct_crop_checkbox)
+        self.direct_crop_checkbox.setMinimumWidth(0)
+        chk_row.addWidget(self.direct_crop_checkbox)
 
         self.perspective_checkbox = QCheckBox("Perspective Fix")
         self.perspective_checkbox.setChecked(True)
         self.perspective_checkbox.setToolTip(
             "Apply conditional perspective/deskew correction when tilt is detected"
         )
-        opts_row.addWidget(self.perspective_checkbox)
+        self.perspective_checkbox.setMinimumWidth(0)
+        chk_row.addWidget(self.perspective_checkbox)
+        chk_row.addStretch(1)
+        self._opts_bar_layout.addLayout(chk_row)
 
+        prof_row = QHBoxLayout()
+        prof_row.setContentsMargins(0, 0, 0, 0)
+        prof_row.setSpacing(8)
         prof_lbl = QLabel("Validation Profile:")
         prof_lbl.setObjectName("MutedText")
-        opts_row.addWidget(prof_lbl)
+        prof_lbl.setMinimumWidth(0)
+        prof_row.addWidget(prof_lbl)
         self.validation_profile_combo = QComboBox()
+        self.validation_profile_combo.setMinimumWidth(0)
+        self.validation_profile_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.validation_profile_combo.setMinimumContentsLength(14)
         for prof_key, prof_label in VALIDATION_PROFILES:
             self.validation_profile_combo.addItem(prof_label, prof_key)
         self.validation_profile_combo.setToolTip(
             "Choose Automatic script-based rules, Egyptian Arabic rules, International Latin, or None"
         )
-        opts_row.addWidget(self.validation_profile_combo)
-        opts_row.addStretch(1)
-        layout.addLayout(opts_row)
+        prof_row.addWidget(self.validation_profile_combo)
+        prof_row.addStretch(1)
+        self._opts_bar_layout.addLayout(prof_row, stretch=1)
+
+        layout.addLayout(self._opts_bar_layout)
         return bar
 
     def _build_left_workspace(self) -> QWidget:
@@ -425,17 +537,25 @@ class PlateRecognitionPage(QWidget):
         c_lay.setSpacing(8)
 
         head = QHBoxLayout()
+        head.setSpacing(8)
         lbl = QLabel("Vehicle / Input Preview & Plate Overlays")
         lbl.setObjectName("SectionTitle")
+        lbl.setMinimumWidth(0)
         self.image_info_label = QLabel("No image loaded")
         self.image_info_label.setObjectName("MutedText")
+        self.image_info_label.setMinimumWidth(0)
+        self.image_info_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self.image_info_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         head.addWidget(lbl)
-        head.addStretch(1)
-        head.addWidget(self.image_info_label)
+        head.addWidget(self.image_info_label, stretch=1)
         c_lay.addLayout(head)
 
         self.canvas = PlateImageCanvas()
-        self.canvas.setMinimumHeight(260)
+        self.canvas.setMinimumHeight(240)
         self.canvas.open_requested.connect(self.open_image_dialog)
         self.canvas.plate_selected.connect(self.select_plate)
         self.canvas.manual_bbox_drawn.connect(self._on_manual_bbox_drawn)
@@ -450,20 +570,20 @@ class PlateRecognitionPage(QWidget):
         s_lay.setContentsMargins(10, 8, 10, 8)
         s_lay.setSpacing(6)
 
-        s_head = QHBoxLayout()
+        s_head = QVBoxLayout()
+        s_head.setSpacing(2)
         s_title = QLabel("Pipeline Stages")
         s_title.setObjectName("SectionTitle")
+        s_title.setMinimumWidth(0)
         self.stage_meta_label = QLabel("Run recognition to inspect pipeline stages")
         self.stage_meta_label.setObjectName("MutedText")
         self.stage_meta_label.setWordWrap(True)
+        self.stage_meta_label.setMinimumWidth(0)
         self.stage_meta_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum
-        )
-        self.stage_meta_label.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum
         )
         s_head.addWidget(s_title)
-        s_head.addWidget(self.stage_meta_label, stretch=1)
+        s_head.addWidget(self.stage_meta_label)
         s_lay.addLayout(s_head)
 
         grid = QGridLayout()
@@ -477,10 +597,12 @@ class PlateRecognitionPage(QWidget):
         self.preprocessed_viewer = ImageViewer(
             "OCR", "Waiting for plate", show_zoom_pill=False, compact_header=True
         )
-        for v in (self.crop_viewer, self.corrected_viewer, self.preprocessed_viewer):
+        for col_idx, v in enumerate((self.crop_viewer, self.corrected_viewer, self.preprocessed_viewer)):
             v.setMinimumWidth(0)
-            v.setMinimumHeight(140)
+            v.setMinimumHeight(135)
             v.setMaximumHeight(165)
+            v.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            grid.setColumnStretch(col_idx, 1)
         grid.addWidget(self.crop_viewer, 0, 0)
         grid.addWidget(self.corrected_viewer, 0, 1)
         grid.addWidget(self.preprocessed_viewer, 0, 2)
@@ -495,7 +617,7 @@ class PlateRecognitionPage(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setMinimumWidth(290)
+        scroll.setMinimumWidth(0)
         self.right_inspector_scroll = scroll
 
         panel = QWidget()
@@ -516,6 +638,7 @@ class PlateRecognitionPage(QWidget):
         p_head = QHBoxLayout()
         p_title = QLabel("Detected Plates")
         p_title.setObjectName("SectionTitle")
+        p_title.setMinimumWidth(0)
         self.plate_count_pill = QLabel("0 plates")
         self.plate_count_pill.setObjectName("StatusPill")
         p_head.addWidget(p_title)
@@ -524,6 +647,8 @@ class PlateRecognitionPage(QWidget):
         p_lay.addLayout(p_head)
 
         self.plates_list = QListWidget()
+        self.plates_list.setObjectName("PlatesList")
+        self.plates_list.setMinimumWidth(0)
         self.plates_list.setMaximumHeight(110)
         self.plates_list.currentRowChanged.connect(self._on_plate_row_changed)
         p_lay.addWidget(self.plates_list)
@@ -537,27 +662,34 @@ class PlateRecognitionPage(QWidget):
         r_lay.setContentsMargins(12, 12, 12, 12)
         r_lay.setSpacing(8)
 
-        r_head = QHBoxLayout()
         r_title = QLabel("Recognized Plate")
         r_title.setObjectName("SectionTitle")
+        r_title.setMinimumWidth(0)
+        r_lay.addWidget(r_title)
+
+        badge_row = QHBoxLayout()
+        badge_row.setSpacing(4)
+        _pill_compact = "padding: 2px 7px; font-size: 10.5px;"
         self.script_badge = QLabel("—")
         self.script_badge.setObjectName("StatusPill")
+        self.script_badge.setStyleSheet(_pill_compact)
         self.script_badge.setVisible(False)
         self.rec_status_badge = QLabel("")
         self.rec_status_badge.setObjectName("StatusPill")
+        self.rec_status_badge.setStyleSheet(_pill_compact)
         self.rec_status_badge.setVisible(False)
-        self.low_conf_badge = QLabel("LOW CONFIDENCE")
+        self.low_conf_badge = QLabel("LOW CONF")
         self.low_conf_badge.setObjectName("StatusPill")
+        self.low_conf_badge.setToolTip("Low OCR or detection confidence — verify manually")
         self.low_conf_badge.setStyleSheet(
-            f"color: {PALETTE['accent_amber']}; border-color: #7C5318; background-color: #271E0F;"
+            f"color: {PALETTE['accent_amber']}; border-color: #7C5318; background-color: #271E0F; {_pill_compact}"
         )
         self.low_conf_badge.setVisible(False)
-        r_head.addWidget(r_title)
-        r_head.addStretch(1)
-        r_head.addWidget(self.script_badge)
-        r_head.addWidget(self.rec_status_badge)
-        r_head.addWidget(self.low_conf_badge)
-        r_lay.addLayout(r_head)
+        badge_row.addWidget(self.script_badge)
+        badge_row.addWidget(self.rec_status_badge)
+        badge_row.addWidget(self.low_conf_badge)
+        badge_row.addStretch(1)
+        r_lay.addLayout(badge_row)
 
         # RTL Arabic display label (no manual string reversal)
         self.arabic_result_label = QLabel("—")
@@ -565,6 +697,11 @@ class PlateRecognitionPage(QWidget):
         self.arabic_result_label.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.arabic_result_label.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.arabic_result_label.setWordWrap(True)
+        self.arabic_result_label.setMinimumWidth(0)
+        self.arabic_result_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum
         )
         self.arabic_result_label.setFont(QFont("Tahoma", 20, QFont.Weight.Bold))
         self.arabic_result_label.setTextInteractionFlags(
@@ -574,12 +711,19 @@ class PlateRecognitionPage(QWidget):
 
         edit_lbl = QLabel("Manual Correction (editable; preserves raw OCR)")
         edit_lbl.setObjectName("MutedText")
+        edit_lbl.setWordWrap(True)
+        edit_lbl.setMinimumWidth(0)
+        edit_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
         r_lay.addWidget(edit_lbl)
 
         self.edit_result_input = QLineEdit()
         self.edit_result_input.setObjectName("PlateEditInput")
         self.edit_result_input.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.edit_result_input.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.edit_result_input.setMinimumWidth(0)
+        self.edit_result_input.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
         self.edit_result_input.setFont(QFont("Tahoma", 14, QFont.Weight.Bold))
         self.edit_result_input.setPlaceholderText("أ ب ج ١٢٣٤  /  ABC 1234")
         self.edit_result_input.textChanged.connect(self._on_manual_text_edited)
@@ -589,7 +733,7 @@ class PlateRecognitionPage(QWidget):
         self.edit_diff_label.setObjectName("MutedText")
         self.edit_diff_label.setWordWrap(True)
         self.edit_diff_label.setMinimumWidth(0)
-        self.edit_diff_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.edit_diff_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
         self.edit_diff_label.setVisible(False)
         r_lay.addWidget(self.edit_diff_label)
 
@@ -600,13 +744,17 @@ class PlateRecognitionPage(QWidget):
         self.copy_btn.setProperty("variant", "primary")
         self.copy_btn.setIcon(make_icon("copy", PALETTE["accent_primary_text"], 14))
         self.copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.copy_btn.setMinimumWidth(0)
+        self.copy_btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.copy_btn.clicked.connect(self.copy_plate_text)
-        act_row.addWidget(self.copy_btn)
+        act_row.addWidget(self.copy_btn, stretch=1)
 
         self.revert_edit_btn = QPushButton("Revert Edit")
         self.revert_edit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.revert_edit_btn.setMinimumWidth(0)
+        self.revert_edit_btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.revert_edit_btn.clicked.connect(self._revert_manual_edit)
-        act_row.addWidget(self.revert_edit_btn)
+        act_row.addWidget(self.revert_edit_btn, stretch=1)
         r_lay.addLayout(act_row)
 
         # Raw vs Normalized read-only telemetry
@@ -624,6 +772,8 @@ class PlateRecognitionPage(QWidget):
 
         m_title = QLabel("Detection, OCR & Format Validation")
         m_title.setObjectName("SectionTitle")
+        m_title.setWordWrap(True)
+        m_title.setMinimumWidth(0)
         m_lay.addWidget(m_title)
 
         self.det_status_value = self._add_kv_row(m_lay, "Detection Status:", "—")
@@ -635,22 +785,24 @@ class PlateRecognitionPage(QWidget):
 
         char_lbl = QLabel("Character Confidences:")
         char_lbl.setObjectName("MutedText")
+        char_lbl.setMinimumWidth(0)
         m_lay.addWidget(char_lbl)
         self.char_conf_label = QLabel("—")
         self.char_conf_label.setObjectName("MonoValue")
         self.char_conf_label.setWordWrap(True)
         self.char_conf_label.setMinimumWidth(0)
-        self.char_conf_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.char_conf_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
         m_lay.addWidget(self.char_conf_label)
 
         warn_lbl = QLabel("Warnings & Diagnostics:")
         warn_lbl.setObjectName("MutedText")
+        warn_lbl.setMinimumWidth(0)
         m_lay.addWidget(warn_lbl)
         self.warnings_label = QLabel("None")
         self.warnings_label.setObjectName("MutedText")
         self.warnings_label.setWordWrap(True)
         self.warnings_label.setMinimumWidth(0)
-        self.warnings_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.warnings_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
         m_lay.addWidget(self.warnings_label)
 
         lay.addWidget(metrics_card)
@@ -669,12 +821,13 @@ class PlateRecognitionPage(QWidget):
         row.setSpacing(8)
         k_lbl = QLabel(key_text)
         k_lbl.setObjectName("MutedText")
+        k_lbl.setMinimumWidth(0)
         k_lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         v_lbl = QLabel(initial_val)
         v_lbl.setObjectName("MonoValue")
         v_lbl.setWordWrap(True)
         v_lbl.setMinimumWidth(0)
-        v_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        v_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
         if rtl:
             v_lbl.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
             v_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -782,9 +935,9 @@ class PlateRecognitionPage(QWidget):
             else ""
         )
         fname = Path(meta.source_path).name if meta.source_path != "<in-memory>" else "In-Memory"
-        self.image_info_label.setText(
-            f"{fname} · {meta.width}×{meta.height} px · {meta.channels} ch{size_kb}"
-        )
+        info_txt = f"{fname} · {meta.width}×{meta.height} px · {meta.channels} ch{size_kb}"
+        self._full_image_info = info_txt
+        self._sync_image_info_elided()
         self._hide_banner()
         self._sync_control_states()
         self.document_changed.emit()
@@ -1096,7 +1249,9 @@ class PlateRecognitionPage(QWidget):
                 else PALETTE["accent_amber"]
             )
         )
-        self.rec_status_badge.setStyleSheet(f"color: {rec_color};")
+        self.rec_status_badge.setStyleSheet(
+            f"color: {rec_color}; padding: 2px 7px; font-size: 10.5px;"
+        )
         self.rec_status_badge.setVisible(True)
 
         # Display + Editable Field (preserving raw_ocr_text separately)
