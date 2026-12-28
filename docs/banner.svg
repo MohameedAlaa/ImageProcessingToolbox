@@ -1,0 +1,293 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360" role="img" aria-labelledby="pixellab-title pixellab-desc">
+  <title id="pixellab-title">PixelLab — Image Processing Toolbox &amp; Offline Plate OCR</title>
+  <desc id="pixellab-desc">Optical image processing laboratory banner featuring 42 classical vision algorithms across 9 categories, isolated Editor Studio, and offline Arabic/English ONNX license plate recognition.</desc>
+
+  <defs>
+    <clipPath id="cardClip">
+      <rect x="1" y="1" width="1278" height="358" rx="20"/>
+    </clipPath>
+    <clipPath id="spectrumClip">
+      <rect x="722" y="72" width="242" height="122" rx="10"/>
+    </clipPath>
+
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#060a11"/>
+      <stop offset="52%" stop-color="#0a111d"/>
+      <stop offset="100%" stop-color="#0d1524"/>
+    </linearGradient>
+
+    <linearGradient id="borderSheen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.45"/>
+      <stop offset="45%" stop-color="#94a3b8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0.38"/>
+    </linearGradient>
+
+    <linearGradient id="titleAccent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="58%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#fbbf24"/>
+    </linearGradient>
+
+    <linearGradient id="waveCyan" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0284c7" stop-opacity="0.2"/>
+      <stop offset="50%" stop-color="#22d3ee" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.3"/>
+    </linearGradient>
+
+    <linearGradient id="waveAmber" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.18"/>
+      <stop offset="50%" stop-color="#fbbf24" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#f97316" stop-opacity="0.25"/>
+    </linearGradient>
+
+    <linearGradient id="scanGlow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0"/>
+      <stop offset="70%" stop-color="#22d3ee" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#67e8f9" stop-opacity="0.9"/>
+    </linearGradient>
+
+    <linearGradient id="histBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0ea5e9"/>
+      <stop offset="55%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+
+    <radialGradient id="ambientCyan" cx="0.2" cy="0.2" r="0.6">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="ambientAmber" cx="0.88" cy="0.82" r="0.55">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+
+    <pattern id="opticGrid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#1e293b" stroke-width="0.7" stroke-opacity="0.45"/>
+    </pattern>
+
+    <filter id="softGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <style>
+    .sans { font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif; }
+    .mono { font-family: 'Cascadia Code', Consolas, 'SFMono-Regular', Menlo, monospace; }
+
+    @keyframes scanSweep {
+      0% { transform: translateX(0px); }
+      50% { transform: translateX(132px); }
+      100% { transform: translateX(0px); }
+    }
+    @keyframes waveShift {
+      0% { transform: translateX(0px); }
+      50% { transform: translateX(-14px); }
+      100% { transform: translateX(0px); }
+    }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+    @keyframes kernelGlowA {
+      0%, 100% { fill-opacity: 0.16; stroke-opacity: 0.45; }
+      50% { fill-opacity: 0.36; stroke-opacity: 0.95; }
+    }
+    @keyframes kernelGlowB {
+      0%, 100% { fill-opacity: 0.28; stroke-opacity: 0.85; }
+      50% { fill-opacity: 0.12; stroke-opacity: 0.35; }
+    }
+    @keyframes barBreath {
+      0%, 100% { transform: scaleY(1); }
+      50% { transform: scaleY(1.14); }
+    }
+
+    .scanline { animation: scanSweep 6.4s ease-in-out infinite; }
+    .wave-a { animation: waveShift 5.2s ease-in-out infinite; }
+    .wave-b { animation: waveShift 7.1s ease-in-out infinite reverse; }
+    .live-dot { animation: pulseDot 2.2s ease-in-out infinite; }
+    .k-pos { animation: kernelGlowA 3.4s ease-in-out infinite; }
+    .k-neg { animation: kernelGlowB 3.4s ease-in-out infinite; }
+    .h-bar { transform-box: fill-box; transform-origin: bottom; animation: barBreath 4s ease-in-out infinite; }
+    .h-d1 { animation-delay: -0.6s; }
+    .h-d2 { animation-delay: -1.4s; }
+    .h-d3 { animation-delay: -2.2s; }
+  </style>
+
+  <!-- Outer Rounded Canvas -->
+  <g clip-path="url(#cardClip)">
+    <rect x="0" y="0" width="1280" height="360" fill="url(#bg)"/>
+    <rect x="0" y="0" width="1280" height="360" fill="url(#opticGrid)"/>
+    <rect x="0" y="0" width="1280" height="360" fill="url(#ambientCyan)"/>
+    <rect x="0" y="0" width="1280" height="360" fill="url(#ambientAmber)"/>
+
+    <!-- Subtle decorative corner reticle marks -->
+    <g stroke="#38bdf8" stroke-opacity="0.22" stroke-width="1">
+      <path d="M24 38 L24 24 L38 24" fill="none"/>
+      <path d="M1256 322 L1256 336 L1242 336" fill="none"/>
+    </g>
+
+    <!-- LEFT CONTENT ZONE (x: 56 .. 650) -->
+    <!-- Eyebrow Pill -->
+    <g transform="translate(56, 44)">
+      <rect x="0" y="0" width="364" height="28" rx="14" fill="#0f1b2d" stroke="#22d3ee" stroke-opacity="0.35" stroke-width="1"/>
+      <circle cx="16" cy="14" r="4" fill="#22d3ee" class="live-dot"/>
+      <text x="29" y="18" class="mono" font-size="11" font-weight="600" fill="#7dd3fc" letter-spacing="1.4">OPTICAL VISION STUDIO · WINDOWS DESKTOP</text>
+    </g>
+
+    <!-- Display Title -->
+    <text x="56" y="138" class="sans" font-size="56" font-weight="800" letter-spacing="-1.4" fill="#f8fafc">Pixel<tspan fill="url(#titleAccent)">Lab</tspan></text>
+    <text x="58" y="174" class="sans" font-size="19" font-weight="600" fill="#cbd5e1" letter-spacing="-0.2">Image Processing Toolbox &amp; Offline Plate OCR</text>
+
+    <!-- Subtitle (2 crisp lines) -->
+    <text x="58" y="210" class="sans" font-size="14.5" fill="#94a3b8">Modular PySide6 workstation with 42 classical vision algorithms,</text>
+    <text x="58" y="232" class="sans" font-size="14.5" fill="#94a3b8">isolated Editor Studio, and bilingual Arabic/English ONNX ANPR.</text>
+
+    <!-- Bottom Stat Pills (56 .. 622) -->
+    <g transform="translate(56, 266)">
+      <!-- Pill 1 -->
+      <rect x="0" y="0" width="180" height="52" rx="11" fill="#0d1626" stroke="#1e293b" stroke-width="1"/>
+      <rect x="0" y="0" width="3.5" height="52" rx="1.75" fill="#22d3ee"/>
+      <text x="16" y="23" class="mono" font-size="14" font-weight="700" fill="#f8fafc">42 OPERATIONS</text>
+      <text x="16" y="40" class="sans" font-size="11.5" fill="#94a3b8">9 Academic Categories</text>
+
+      <!-- Pill 2 -->
+      <rect x="194" y="0" width="184" height="52" rx="11" fill="#0d1626" stroke="#1e293b" stroke-width="1"/>
+      <rect x="194" y="0" width="3.5" height="52" rx="1.75" fill="#38bdf8"/>
+      <text x="210" y="23" class="mono" font-size="14" font-weight="700" fill="#f8fafc">3 WORKSPACES</text>
+      <text x="210" y="40" class="sans" font-size="11.5" fill="#94a3b8">Dashboard · Editor · OCR</text>
+
+      <!-- Pill 3 -->
+      <rect x="392" y="0" width="188" height="52" rx="11" fill="#0d1626" stroke="#1e293b" stroke-width="1"/>
+      <rect x="392" y="0" width="3.5" height="52" rx="1.75" fill="#f59e0b"/>
+      <text x="408" y="23" class="mono" font-size="14" font-weight="700" fill="#f8fafc">OFFLINE ONNX</text>
+      <text x="408" y="40" class="sans" font-size="11.5" fill="#94a3b8">YOLOv9-T + PP-OCRv5</text>
+    </g>
+
+    <!-- RIGHT OPTICAL INSTRUMENT PANEL (x: 696 .. 1232, y: 32 .. 328) -->
+    <g>
+      <rect x="698" y="32" width="532" height="296" rx="16" fill="#09101d" fill-opacity="0.9" stroke="#334155" stroke-opacity="0.55" stroke-width="1"/>
+
+      <!-- Instrument Header Bar -->
+      <line x1="698" y1="60" x2="1230" y2="60" stroke="#1e293b" stroke-width="1"/>
+      <circle cx="718" cy="46" r="4" fill="#22d3ee"/>
+      <circle cx="732" cy="46" r="4" fill="#f59e0b" fill-opacity="0.8"/>
+      <circle cx="746" cy="46" r="4" fill="#334155"/>
+      <text x="762" y="50" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8" letter-spacing="1.1">FOURIER SPECTRUM · SOBEL 3×3 KERNEL · DFT</text>
+      <text x="1152" y="50" class="mono" font-size="10.5" font-weight="600" fill="#22d3ee">PySide6</text>
+
+      <!-- SUB-PANEL A: Fourier Wave Spectrum + Optical Scanline (722..964, 72..194) -->
+      <rect x="722" y="72" width="242" height="122" rx="10" fill="#060c16" stroke="#1e293b" stroke-width="1"/>
+      <g clip-path="url(#spectrumClip)">
+        <!-- Subtle spectrum axis lines -->
+        <line x1="722" y1="133" x2="964" y2="133" stroke="#1e293b" stroke-width="1" stroke-dasharray="3 4"/>
+        <line x1="843" y1="72" x2="843" y2="194" stroke="#1e293b" stroke-width="1" stroke-dasharray="3 4"/>
+
+        <!-- Concentric DFT Rings -->
+        <circle cx="843" cy="133" r="18" fill="none" stroke="#22d3ee" stroke-opacity="0.24" stroke-width="1"/>
+        <circle cx="843" cy="133" r="36" fill="none" stroke="#22d3ee" stroke-opacity="0.16" stroke-width="1" stroke-dasharray="4 3"/>
+        <circle cx="843" cy="133" r="54" fill="none" stroke="#f59e0b" stroke-opacity="0.16" stroke-width="1"/>
+
+        <!-- Cyan Primary Fourier Carrier Wave -->
+        <g class="wave-a" filter="url(#softGlow)">
+          <path d="M710 133 C730 92, 752 92, 772 133 C792 174, 814 174, 834 133 C854 92, 876 92, 896 133 C916 174, 938 174, 958 133 C978 92, 998 92, 1018 133"
+                fill="none" stroke="url(#waveCyan)" stroke-width="2.4" stroke-linecap="round"/>
+        </g>
+
+        <!-- Amber Harmonic Wave -->
+        <g class="wave-b">
+          <path d="M710 133 C724 162, 740 162, 754 133 C768 104, 784 104, 798 133 C812 162, 828 162, 842 133 C856 104, 872 104, 886 133 C900 162, 916 162, 930 133 C944 104, 960 104, 974 133"
+                fill="none" stroke="url(#waveAmber)" stroke-width="1.8" stroke-linecap="round"/>
+        </g>
+
+        <!-- High-frequency envelope faint trace -->
+        <path d="M722 133 Q752 114, 782 133 T842 133 T902 133 T964 133" fill="none" stroke="#38bdf8" stroke-opacity="0.32" stroke-width="1"/>
+
+        <!-- Animated Optical Scanline (kept below header label row) -->
+        <g class="scanline">
+          <rect x="758" y="96" width="44" height="98" fill="url(#scanGlow)"/>
+          <line x1="802" y1="96" x2="802" y2="194" stroke="#67e8f9" stroke-width="1.6"/>
+        </g>
+      </g>
+      <text x="732" y="88" class="mono" font-size="9.5" fill="#94a3b8">F(u,v) · IDEAL LPF</text>
+      <text x="900" y="185" class="mono" font-size="9.5" fill="#22d3ee">D &lt; D₀</text>
+
+      <!-- SUB-PANEL B: 3x3 Sobel Edge Convolution Kernel (982..1208, 72..224) -->
+      <rect x="982" y="72" width="226" height="152" rx="10" fill="#060c16" stroke="#1e293b" stroke-width="1"/>
+      <text x="996" y="90" class="mono" font-size="10" font-weight="600" fill="#94a3b8">SOBEL KERNEL Gx (3×3)</text>
+
+      <!-- 3x3 Grid Cells (cell size 58x32, gap 7, starts x=1001, y=100) -->
+      <g class="mono" font-size="13.5" font-weight="700" text-anchor="middle">
+        <!-- Row 1 -->
+        <rect x="1001" y="100" width="58" height="32" rx="6" fill="#f59e0b" stroke="#fbbf24" stroke-width="1" class="k-neg"/>
+        <text x="1030" y="121" fill="#fde68a">-1</text>
+
+        <rect x="1066" y="100" width="58" height="32" rx="6" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+        <text x="1095" y="121" fill="#64748b">0</text>
+
+        <rect x="1131" y="100" width="58" height="32" rx="6" fill="#22d3ee" stroke="#38bdf8" stroke-width="1" class="k-pos"/>
+        <text x="1160" y="121" fill="#cffafe">+1</text>
+
+        <!-- Row 2 -->
+        <rect x="1001" y="138" width="58" height="32" rx="6" fill="#f59e0b" stroke="#fbbf24" stroke-width="1.2" class="k-neg"/>
+        <text x="1030" y="159" fill="#fef3c7">-2</text>
+
+        <rect x="1066" y="138" width="58" height="32" rx="6" fill="#111c30" stroke="#38bdf8" stroke-opacity="0.4" stroke-width="1"/>
+        <text x="1095" y="159" fill="#94a3b8">0</text>
+
+        <rect x="1131" y="138" width="58" height="32" rx="6" fill="#22d3ee" stroke="#67e8f9" stroke-width="1.2" class="k-pos"/>
+        <text x="1160" y="159" fill="#ecfeff">+2</text>
+
+        <!-- Row 3 -->
+        <rect x="1001" y="176" width="58" height="32" rx="6" fill="#f59e0b" stroke="#fbbf24" stroke-width="1" class="k-neg"/>
+        <text x="1030" y="197" fill="#fde68a">-1</text>
+
+        <rect x="1066" y="176" width="58" height="32" rx="6" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+        <text x="1095" y="197" fill="#64748b">0</text>
+
+        <rect x="1131" y="176" width="58" height="32" rx="6" fill="#22d3ee" stroke="#38bdf8" stroke-width="1" class="k-pos"/>
+        <text x="1160" y="197" fill="#cffafe">+1</text>
+      </g>
+
+      <!-- SUB-PANEL C: Intensity Histogram Strip (722..964, 208..312) -->
+      <rect x="722" y="208" width="242" height="104" rx="10" fill="#060c16" stroke="#1e293b" stroke-width="1"/>
+      <text x="734" y="226" class="mono" font-size="9.5" fill="#94a3b8">LUMINANCE HISTOGRAM · CLAHE</text>
+
+      <!-- 16 crisp histogram bars inside y=236..298 -->
+      <g fill="url(#histBar)">
+        <rect x="735" y="280" width="9" height="18" rx="2" opacity="0.72" class="h-bar"/>
+        <rect x="749" y="268" width="9" height="30" rx="2" opacity="0.78" class="h-bar h-d1"/>
+        <rect x="763" y="256" width="9" height="42" rx="2" opacity="0.84" class="h-bar h-d2"/>
+        <rect x="777" y="246" width="9" height="52" rx="2" opacity="0.92" class="h-bar h-d3"/>
+        <rect x="791" y="240" width="9" height="58" rx="2" opacity="0.95" class="h-bar"/>
+        <rect x="805" y="252" width="9" height="46" rx="2" opacity="0.86" class="h-bar h-d1"/>
+        <rect x="819" y="262" width="9" height="36" rx="2" opacity="0.80" class="h-bar h-d2"/>
+        <rect x="833" y="254" width="9" height="44" rx="2" opacity="0.88" class="h-bar h-d3"/>
+        <rect x="847" y="242" width="9" height="56" rx="2" opacity="0.94" class="h-bar"/>
+        <rect x="861" y="236" width="9" height="62" rx="2" opacity="1.00" class="h-bar h-d1"/>
+        <rect x="875" y="244" width="9" height="54" rx="2" opacity="0.95" class="h-bar h-d2"/>
+        <rect x="889" y="256" width="9" height="42" rx="2" opacity="0.88" class="h-bar h-d3"/>
+        <rect x="903" y="264" width="9" height="34" rx="2" opacity="0.82" class="h-bar"/>
+        <rect x="917" y="272" width="9" height="26" rx="2" opacity="0.78" class="h-bar h-d1"/>
+        <rect x="931" y="278" width="9" height="20" rx="2" opacity="0.72" class="h-bar h-d2"/>
+        <rect x="945" y="284" width="9" height="14" rx="2" opacity="0.65" class="h-bar h-d3"/>
+      </g>
+
+      <!-- SUB-PANEL D: Bilingual Plate OCR Telemetry Card (982..1208, 236..312) -->
+      <rect x="982" y="236" width="226" height="76" rx="10" fill="#060c16" stroke="#1e293b" stroke-width="1"/>
+      <text x="996" y="255" class="mono" font-size="9.5" fill="#fbbf24">PLATE OCR · ONNX CPU</text>
+      <rect x="996" y="264" width="198" height="36" rx="6" fill="#0c1526" stroke="#22d3ee" stroke-opacity="0.35" stroke-width="1"/>
+      <text x="1008" y="287" class="mono" font-size="13" font-weight="700" fill="#f8fafc">AB 4521</text>
+      <line x1="1085" y1="270" x2="1085" y2="294" stroke="#334155" stroke-width="1"/>
+      <text x="1097" y="286" class="mono" font-size="11" font-weight="600" fill="#22d3ee">RTL / LTR</text>
+      <circle cx="1181" cy="282" r="4" fill="#34d399" class="live-dot"/>
+    </g>
+  </g>
+
+  <!-- Crisp Outer Border Sheen -->
+  <rect x="1" y="1" width="1278" height="358" rx="20" fill="none" stroke="url(#borderSheen)" stroke-width="1.35"/>
+</svg>
