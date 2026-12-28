@@ -182,15 +182,9 @@ If models are intentionally absent, the GUI displays `Models Missing` and an exp
 
 ## 9. Visual QA Screenshots
 
-Captured directly from live PySide6 + real ONNX model execution in `docs/screenshots/anpr/`:
+Captured directly from live PySide6 + real ONNX model execution in `docs/screenshots/`:
 
-- `01_empty_workspace.png` — Empty OCR workspace
-- `02_uploaded_vehicle.png` — Uploaded vehicle image
-- `03_detected_plate_bbox.png` — Detected plate bounding box overlay
-- `04_original_plate_crop.png` — Extracted original plate crop
-- `05_corrected_preprocessed_plate.png` — Corrected and preprocessed OCR crop
-- `06_arabic_ocr_result.png` — Arabic OCR result with RTL display & confidence breakdown
-- `07_manual_crop_selection.png` — Interactive manual plate ROI selection
-- `08_manual_text_correction.png` — Manual text edit preserving raw OCR output
-- `09_multiple_plates.png` — Multiple vehicle plates detected and selectable
-- `10_low_conf_or_no_detection.png` — Clear no-detection feedback banner
+- `app/plate_ocr.png` — Car photo with the plate detected, straightened and read
+- `pixellab_arabic_ocr_result.png` — Real Egyptian plate read through Manual Select
+- `anpr/01_empty_workspace.png` — Empty OCR workspace
+- `anpr/06_arabic_ocr_result.png` — Arabic OCR result with RTL display & confidence breakdown
