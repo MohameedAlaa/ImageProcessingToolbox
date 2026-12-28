@@ -45,14 +45,16 @@ The application is organized into **three isolated top-level workspaces** access
 ### 1. Dashboard Workspace
 Browse all **42 classical vision operations** across 9 collapsible categories, inspect intermediate pipeline stages, compare Original vs. Processed views, and jump to any tool with `Ctrl+K`.
 
-![PixelLab Dashboard](docs/screenshots/pixellab_dashboard.png)
+![PixelLab Dashboard with a photo of an apple loaded](docs/screenshots/app/dashboard.png)
+
+<sub>This screenshot is from an earlier version with 33 operations. There are 42 now.</sub>
 
 ### 2. Editor Studio Workspace
 A contextual three-column studio (`ui/pages/editor_page.py`) built around an interactive zoom/pan canvas (`Before/After` draggable split, Fit, 1:1, crop aspect presets, feathered Rectangle/Ellipse selections, BGRA alpha preservation, and bounded Undo/Redo history up to 30 snapshots / 512 MB).
 
-| Interactive Canvas & Basic Adjustments | Standalone Noise Synthesis (`Effects → Noise`) |
+| Interactive Canvas | Standalone Noise Synthesis (`Effects → Noise`) |
 | :---: | :---: |
-| ![PixelLab Editor Studio](docs/screenshots/pixellab_editor_studio.png) | ![Editor Studio Noise Tool](docs/screenshots/pixellab_editor_noise.png) |
+| ![Editor Studio with a photo of an apple on the canvas](docs/screenshots/app/editor_studio.png) | ![Editor Studio Noise Tool](docs/screenshots/pixellab_editor_noise.png) |
 
 **Standalone Noise Generators (`editor/noise.py`):** Vectorized synthesis supporting **4 noise models** — **Gaussian**, **Salt & Pepper** (pixel-level RGB-aligned impulses), **Uniform**, and **Speckle** — across `uint8`, `uint16`, `float32`, and `float64` with alpha preservation, deterministic preview seeds, and `QThreadPool` async execution for images ≥ 1 MP. Noise is an independent Editor Studio feature and is kept separate from the 42 academic operations.
 
@@ -62,6 +64,12 @@ A contextual three-column studio (`ui/pages/editor_page.py`) built around an int
 
 ### 3. Plate OCR Workspace (`APPLIED AI → Plate OCR`)
 Dedicated bilingual Arabic/English license plate workspace with automatic multi-plate detection, interactive **Manual Select** ROI fallback, **Direct Plate Crop** mode, dynamic Qt RTL/LTR text alignment, separate Detection vs. OCR confidence reporting, and non-destructive editable results.
+
+![Plate OCR reading V55 BML from a photo of a green car](docs/screenshots/app/plate_ocr.png)
+
+<sub>A car photo: the plate is found, straightened and read as `V55 BML`.</sub>
+
+The same workspace on a synthetic Egyptian plate:
 
 ![Arabic Plate OCR Workspace](docs/screenshots/pixellab_arabic_ocr_result.png)
 
