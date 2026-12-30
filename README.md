@@ -1,6 +1,6 @@
 <div align="center">
 
-![PixelLab — Optical Image Processing Studio & Offline Plate OCR](docs/banner.svg)
+![PixelLab: The Starry Night goes through Sobel edges, negative, threshold and opening](docs/banner.svg)
 
 <p>
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.10+"/>
@@ -73,7 +73,7 @@ Dedicated bilingual Arabic/English license plate workspace with automatic multi-
 
 <sub>A real Egyptian plate, read as `ن ط ب ٣٩٥`. The automatic finder missed this close-up, so its Arabic line was marked with **Manual Select**.</sub>
 
-<sub>Photos from Wikimedia Commons: Al-Azhar Mosque by CumaliOnal (CC0), Egyptian plate by A elalaily (public domain).</sub>
+<sub>Photos from Wikimedia Commons: Al-Azhar Mosque by CumaliOnal (CC0), Egyptian plate by A elalaily (public domain). Banner: Van Gogh, <em>The Starry Night</em>, 1889.</sub>
 
 ---
 
